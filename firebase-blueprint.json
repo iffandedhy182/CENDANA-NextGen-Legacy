@@ -1,0 +1,1167 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated KasBon user profile and automatic reminder preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "workspaceName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": [
+            "pria",
+            "wanita",
+            "wanita_elegan",
+            "maskot_ranger",
+            "kaito",
+            "soraya_ai",
+            "vip_hijab",
+            "orangtua_ayah",
+            "orangtua_ibu",
+            "anak_laki",
+            "anak_perempuan",
+            "developer_chelsea"
+          ],
+          "maxLength": 30
+        },
+        "avatarDataUrl": {
+          "type": "string",
+          "maxLength": 45000,
+          "pattern": "^(|data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$"
+        },
+        "reminderLeadDays": {
+          "type": "number"
+        },
+        "autoReminderEnabled": {
+          "type": "boolean"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "pro"],
+          "maxLength": 20
+        },
+        "planStatus": {
+          "type": "string",
+          "enum": ["active", "expired", "cancelled"],
+          "maxLength": 20
+        },
+        "planCycle": {
+          "type": "string",
+          "enum": ["starter", "trial", "monthly", "yearly", "lifetime"],
+          "maxLength": 20
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "superuser"],
+          "maxLength": 20
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "workspaceName",
+        "email",
+        "reminderLeadDays",
+        "autoReminderEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Cash, bank account, or digital wallet bucket owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "bankType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "balance": {
+          "type": "number"
+        },
+        "isPrimary": {
+          "type": "boolean"
+        },
+        "colorTheme": {
+          "type": "string",
+          "enum": ["gold", "teal", "tan", "forest", "terracotta", "slate"]
+        },
+        "cardTier": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_\\-]*$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "bankType",
+        "balance",
+        "isPrimary",
+        "colorTheme",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Loan": {
+      "title": "Loan",
+      "description": "Money lending or borrowing record (Utang Piutang) with installment and automatic reminder configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["payable", "receivable"]
+        },
+        "loanType": {
+          "type": "string",
+          "enum": ["cash", "credit"]
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "personPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "principalAmount": {
+          "type": "number"
+        },
+        "remainingAmount": {
+          "type": "number"
+        },
+        "paidAmount": {
+          "type": "number"
+        },
+        "walletId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "startDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "tenorMonths": {
+          "type": "number"
+        },
+        "annualInterestRate": {
+          "type": "number"
+        },
+        "interestType": {
+          "type": "string",
+          "enum": ["effective", "flat", "tiered"]
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "reminderDaysBefore": {
+          "type": "number"
+        },
+        "reminderFrequency": {
+          "type": "string",
+          "enum": ["once", "monthly", "weekly"]
+        },
+        "reminderSnoozedUntil": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "paid"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "direction",
+        "loanType",
+        "personName",
+        "personPhone",
+        "principalAmount",
+        "remainingAmount",
+        "paidAmount",
+        "walletId",
+        "startDate",
+        "dueDate",
+        "tenorMonths",
+        "annualInterestRate",
+        "interestType",
+        "reminderEnabled",
+        "reminderDaysBefore",
+        "reminderFrequency",
+        "reminderSnoozedUntil",
+        "status",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Cashflow entry covering income, expenses, wallet transfers, and loan disbursements or repayments.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["expense", "income", "transfer", "loan_disburse", "loan_repayment"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "adminFee": {
+          "type": "number"
+        },
+        "walletId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "toWalletId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "categoryId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "categoryName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "place": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "needOrWant": {
+          "type": "string",
+          "enum": ["need", "want", "none", "qris", "virtual_account", "transfer_bank"]
+        },
+        "linkedLoanId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "type",
+        "amount",
+        "adminFee",
+        "walletId",
+        "toWalletId",
+        "categoryId",
+        "categoryName",
+        "title",
+        "date",
+        "time",
+        "personName",
+        "place",
+        "needOrWant",
+        "linkedLoanId",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Expense or income category with optional monthly budget limit.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "type": {
+          "type": "string",
+          "enum": ["expense", "income"]
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "colorTheme": {
+          "type": "string",
+          "enum": ["gold", "teal", "tan", "forest", "terracotta", "slate"]
+        },
+        "monthlyBudget": {
+          "type": "number"
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display order index for category panels in Budgets view."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "type",
+        "icon",
+        "colorTheme",
+        "monthlyBudget",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "User-defined NabungYuk!! savings goal with editable description, target amount, current saved balance, and optional target date.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "targetAmount": {
+          "type": "number"
+        },
+        "currentAmount": {
+          "type": "number"
+        },
+        "targetDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "colorTheme": {
+          "type": "string",
+          "enum": ["gold", "teal", "tan", "forest", "terracotta", "slate"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "description",
+        "targetAmount",
+        "currentAmount",
+        "targetDate",
+        "colorTheme",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecurringBill": {
+      "title": "RecurringBill",
+      "description": "Monthly fixed recurring bill reminder with due day, principal amount, admin fee, payment method, and paid period history.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Tagihan Rutin", "Cicilan", "Utilitas & Rumah", "Langganan"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "dueDay": {
+          "type": "number"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "adminFee": {
+          "type": "number"
+        },
+        "walletId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reminderDaysBefore": {
+          "type": "number"
+        },
+        "lastPaidPeriod": {
+          "type": "string",
+          "maxLength": 7
+        },
+        "paidPeriods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "paymentMethod",
+        "dueDay",
+        "amount",
+        "adminFee",
+        "walletId",
+        "reminderDaysBefore",
+        "lastPaidPeriod",
+        "paidPeriods",
+        "isActive",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BillingInvoice": {
+      "title": "BillingInvoice",
+      "description": "Subscription checkout and payment invoice record linked to Lynk.id or Superuser grant.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "planCycle": {
+          "type": "string",
+          "enum": ["monthly", "yearly", "lifetime"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "gateway": {
+          "type": "string",
+          "enum": ["lynk", "superuser"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["qris", "ewallet", "va", "manual_grant"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "paid", "expired", "cancelled"]
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "checkoutUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderId",
+        "planCycle",
+        "amount",
+        "gateway",
+        "paymentMethod",
+        "status",
+        "paidAt",
+        "expiresAt",
+        "checkoutUrl",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProSubscriber": {
+      "title": "ProSubscriber",
+      "description": "Developer-managed payment and subscription tracking record for KasBon Pro paying customers.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "planCycle": {
+          "type": "string",
+          "enum": ["monthly", "yearly", "lifetime"]
+        },
+        "amountPaid": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "orderId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "paidDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pending", "expired"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "email",
+        "displayName",
+        "planCycle",
+        "amountPaid",
+        "paymentMethod",
+        "orderId",
+        "paidDate",
+        "expiresAt",
+        "status",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProPricingConfig": {
+      "title": "ProPricingConfig",
+      "description": "Developer-managed subscription prices, promo banner, promotional headlines, and Lynk.id payment links synced in real time to the Paywall.",
+      "type": "object",
+      "properties": {
+        "monthlyAmount": { "type": "number" },
+        "monthlyNormalAmount": { "type": "number" },
+        "yearlyAmount": { "type": "number" },
+        "yearlyNormalAmount": { "type": "number" },
+        "promoBannerEnabled": { "type": "boolean" },
+        "promoBannerText": { "type": "string", "maxLength": 180 },
+        "paywallHeadline": { "type": "string", "maxLength": 120 },
+        "paywallSubheadline": { "type": "string", "maxLength": 260 },
+        "monthlyBadge": { "type": "string", "maxLength": 60 },
+        "monthlySubtitle": { "type": "string", "maxLength": 180 },
+        "yearlyBadge": { "type": "string", "maxLength": 60 },
+        "yearlyHighlightNote": { "type": "string", "maxLength": 140 },
+        "monthlyPaymentLink": { "type": "string", "maxLength": 300, "pattern": "^https://.*$" },
+        "yearlyPaymentLink": { "type": "string", "maxLength": 300, "pattern": "^https://.*$" },
+        "comparisonRows": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "feature": { "type": "string", "minLength": 1, "maxLength": 100 },
+              "freeValue": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "proValue": { "type": "string", "minLength": 1, "maxLength": 100 }
+            }
+          }
+        },
+        "updatedBy": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "monthlyAmount",
+        "monthlyNormalAmount",
+        "yearlyAmount",
+        "yearlyNormalAmount",
+        "promoBannerEnabled",
+        "promoBannerText",
+        "paywallHeadline",
+        "paywallSubheadline",
+        "monthlyBadge",
+        "monthlySubtitle",
+        "yearlyBadge",
+        "yearlyHighlightNote",
+        "monthlyPaymentLink",
+        "yearlyPaymentLink",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "OfficialGuideConfig": {
+      "title": "OfficialGuideConfig",
+      "description": "Developer-editable and real-time Firestore-synced Official Usage Guide (Panduan Resmi KasBon) with intro note and ordered chapters.",
+      "type": "object",
+      "properties": {
+        "introNote": { "type": "string", "minLength": 1, "maxLength": 700 },
+        "chapters": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "number": { "type": "string", "minLength": 1, "maxLength": 10 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+              "badge": {
+                "type": "string",
+                "enum": ["Gratis & Pro", "Khusus Pro", "Akses Akun"]
+              },
+              "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+              "steps": {
+                "type": "array",
+                "maxItems": 15,
+                "items": { "type": "string", "minLength": 1, "maxLength": 400 }
+              },
+              "proTip": { "type": "string", "maxLength": 450 }
+            }
+          }
+        },
+        "updatedBy": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "introNote",
+        "chapters",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "FeatureStatusConfig": {
+      "title": "FeatureStatusConfig",
+      "description": "Developer-controlled real-time ONLINE or Maintenance status for Soraya AI Advisor synced to all clients.",
+      "type": "object",
+      "properties": {
+        "aiAdvisorMaintenance": { "type": "boolean" },
+        "aiAdvisorNote": { "type": "string", "maxLength": 260 },
+        "updatedBy": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "aiAdvisorMaintenance",
+        "aiAdvisorNote",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AboutAppConfig": {
+      "title": "AboutAppConfig",
+      "description": "Developer-editable and real-time Firestore-synced Tentang Aplikasi content (tagline, description, core features list, and version release changelog).",
+      "type": "object",
+      "properties": {
+        "tagline": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 900 },
+        "features": {
+          "type": "array",
+          "maxItems": 15,
+          "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+        },
+        "releases": {
+          "type": "array",
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "properties": {
+              "version": { "type": "string", "minLength": 1, "maxLength": 24 },
+              "date": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "type": {
+                "type": "string",
+                "enum": ["Fitur Baru", "Pembaruan & Maintenance", "Rilis Mayor", ""]
+              },
+              "summary": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "highlights": {
+                "type": "array",
+                "maxItems": 15,
+                "items": { "type": "string", "minLength": 1, "maxLength": 320 }
+              }
+            }
+          }
+        },
+        "updatedBy": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tagline",
+        "description",
+        "features",
+        "releases",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "DevSupportConfig": {
+      "title": "DevSupportConfig",
+      "description": "Developer-editable Dev. Support showcase and contact configuration synced in real time via Firestore.",
+      "type": "object",
+      "properties": {
+        "studioName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "studioSubtitle": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "appTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "appDescription": { "type": "string", "minLength": 1, "maxLength": 900 },
+        "ctaLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "ctaUrl": { "type": "string", "maxLength": 300, "pattern": "^https://.*$" },
+        "privacyLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "supportEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "copyrightText": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedBy": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studioName",
+        "studioSubtitle",
+        "appTitle",
+        "appDescription",
+        "ctaLabel",
+        "ctaUrl",
+        "privacyLabel",
+        "supportEmail",
+        "copyrightText",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AppReview": {
+      "title": "AppReview",
+      "description": "Public customer rating and review entry for KasBon without exposing PII.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rating": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "comment": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "rating",
+        "title",
+        "comment",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppReviewVote": {
+      "title": "AppReviewVote",
+      "description": "Helpful vote marker linking a verified voter UID to an AppReview.",
+      "type": "object",
+      "properties": {
+        "reviewId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "voterUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isHelpful": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reviewId",
+        "voterUid",
+        "isHelpful",
+        "createdAt"
+      ]
+    },
+    "DeveloperNotification": {
+      "title": "DeveloperNotification",
+      "description": "Developer-only real-time alert for new email registrations and subscription checkout or payment events.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["email_register", "subscription_checkout", "subscription_paid"]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 360 },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "planCycle": {
+          "type": "string",
+          "enum": ["", "monthly", "yearly", "lifetime"]
+        },
+        "amount": { "type": "number" },
+        "orderId": { "type": "string", "maxLength": 80 },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "type",
+        "title",
+        "message",
+        "actorUid",
+        "actorEmail",
+        "actorName",
+        "planCycle",
+        "amount",
+        "orderId",
+        "paymentMethod",
+        "isRead",
+        "createdAt"
+      ]
+    },
+    "FeatureUpdateNotification": {
+      "title": "FeatureUpdateNotification",
+      "description": "Real-time feature update announcement that must be verified by GOD MODE before non-developer users can view it.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "highlights": { "type": "array" },
+        "releaseDate": { "type": "string", "maxLength": 20 },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified"]
+        },
+        "createdBy": { "type": "string", "maxLength": 100 },
+        "verifiedBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "verifiedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "version",
+        "title",
+        "summary",
+        "highlights",
+        "releaseDate",
+        "status",
+        "createdBy",
+        "verifiedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserDebt": {
+      "title": "UserDebt",
+      "description": "User-owned Kelola Pinjaman record (personal debt or money lent to others) synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creditor": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "totalAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "type": { "type": "string", "enum": ["utang_saya", "piutang"] },
+        "status": { "type": "string", "enum": ["active", "lunas"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "creditor",
+        "totalAmount",
+        "remainingAmount",
+        "dueDate",
+        "type",
+        "status",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserInvestment": {
+      "title": "UserInvestment",
+      "description": "User-owned investment portfolio record synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": {
+          "type": "string",
+          "enum": ["Emas", "Reksadana", "Saham", "Kripto", "Deposito", "Properti", "Lainnya"]
+        },
+        "initialCapital": { "type": "number" },
+        "currentValue": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 300 },
+        "colorTheme": {
+          "type": "string",
+          "enum": ["gold", "teal", "tan", "forest", "terracotta", "slate"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "category",
+        "initialCapital",
+        "currentValue",
+        "date",
+        "note",
+        "colorTheme",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile, subscription status, and reminder settings for each KasBon user."
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/BillingInvoice" },
+      "description": "User subscription payment invoices and superuser Pro grant logs."
+    },
+    "/users/{userId}/wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "User-owned wallets (Tunai, BCA, E-Wallet, etc.)."
+    },
+    "/users/{userId}/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/Loan" },
+      "description": "Legacy user-owned loans collection."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User-owned cashflow transactions including direct transfers, expenses, income, bill payments, and NabungYuk!! savings contributions."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "User-owned expense/income categories and monthly budget limits."
+    },
+    "/users/{userId}/savingsGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "User-owned NabungYuk!! savings goals with editable descriptions and progress."
+    },
+    "/users/{userId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/RecurringBill" },
+      "description": "User-owned monthly fixed recurring bills and payment reminder tracking."
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/UserDebt" },
+      "description": "User-owned Kelola Pinjaman records synced in real time across devices."
+    },
+    "/users/{userId}/investments/{investmentId}": {
+      "schema": { "$ref": "#/entities/UserInvestment" },
+      "description": "User-owned investment portfolio assets synced in real time across devices."
+    },
+    "/proSubscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/ProSubscriber" },
+      "description": "Developer-only Pro upgrade payment tracking and subscriber directory."
+    },
+    "/devNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/DeveloperNotification" },
+      "description": "Developer-only notification feed for new email registrations and subscription checkout/payment alerts."
+    },
+    "/appReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/AppReview" },
+      "description": "Public customer ratings and reviews for KasBon (reviewId matches authorUid)."
+    },
+    "/appReviewVotes/{voteId}": {
+      "schema": { "$ref": "#/entities/AppReviewVote" },
+      "description": "Helpful votes for customer reviews (voteId = reviewId + '_' + voterUid)."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ProPricingConfig" },
+      "description": "Global application configuration documents: pricing (public read), legal_docs (public read), feature_status (public read, developer-only write, schema FeatureStatusConfig), about_app (public read, developer-only write, schema AboutAppConfig), dev_support (public read, developer-only write, schema DevSupportConfig), and official_guide (public/auth read, developer-only write, schema OfficialGuideConfig)."
+    },
+    "/featureUpdates/{updateId}": {
+      "schema": { "$ref": "#/entities/FeatureUpdateNotification" },
+      "description": "Feature update announcements. GOD MODE (superuser) manages pending drafts and verifies releases; signed-in users can read only status == 'verified' updates in real time."
+    }
+  }
+}

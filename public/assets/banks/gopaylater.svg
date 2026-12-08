@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 80" width="250" height="80" role="img" aria-label="GoPayLater">
+  <circle cx="35" cy="40" r="27" fill="#00AED6"/>
+  <rect x="20" y="27" width="30" height="24" rx="7" fill="#FFFFFF"/>
+  <path d="M36 35h14v8H36a4 4 0 0 1 0-8Z" fill="#00AED6"/>
+  <circle cx="37" cy="39" r="2" fill="#FFFFFF"/>
+  <text x="71" y="49" font-family="'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif" font-size="27" font-weight="800" fill="#111827" letter-spacing="-0.7">gopay</text>
+  <text x="157" y="49" font-family="'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif" font-size="27" font-weight="700" fill="#008E9B" letter-spacing="-0.6">later</text>
+</svg>

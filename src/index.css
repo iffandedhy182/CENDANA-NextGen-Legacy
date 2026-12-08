@@ -1,0 +1,228 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    /* GMDS Master Foundation Tokens */
+    --gmds-royal-navy: #01365D;
+    --gmds-antique-champagne: #DCAD6C;
+    --gmds-warm-ivory: #FEF7F3;
+
+    /* Semantic & Kb Tokens Mapped to GMDS Foundation */
+    --kb-bg: #FEF7F3;
+    --kb-outer-bg: #EFECE4;
+    --kb-surface: #FFFDFA;
+    --kb-linen: #EFEBE3;
+    --kb-linen-hover: #E5DED2;
+    --kb-border: #E5DED2;
+    --kb-forest: #01365D;
+    --kb-gold: #DCAD6C;
+    --kb-gold-dark: #8C6D1F;
+    --kb-espresso: #26231D;
+    --kb-terracotta: #9D6159;
+    --kb-terracotta-soft: #F6E9E7;
+    --kb-sage: #52835B;
+    --kb-sage-soft: #EBF3EC;
+    --kb-teal: #5E8B94;
+    --kb-teal-soft: #EDF3F5;
+    --kb-tan: #BC9250;
+    --kb-tan-soft: #F6F2E9;
+    --kb-purple: #7F6192;
+
+    /* GMDS Pattern & Graphic Elements Tokens (IMP-02.2D) */
+    --gmds-pattern-botanical-url: none;
+    --gmds-pattern-geometric-url: none;
+    --gmds-pattern-signature-url: none;
+    --gmds-pattern-active-url: none;
+    --gmds-pattern-opacity-founder-cap: 0.12;
+    --gmds-pattern-opacity-concierge-cap: 0.08;
+    --gmds-pattern-opacity-lifetime-cap: 0.05;
+    --gmds-pattern-opacity-pro-cap: 0.04;
+    --gmds-pattern-opacity-starter-cap: 0.0;
+    --gmds-pattern-effective-opacity: 0;
+
+    /* GMDS Luxury Texture System Tokens (IMP-02.2E) */
+    --gmds-texture-t01-url: none; /* CD-T01 Pure Matte */
+    --gmds-texture-t02-url: none; /* CD-T02 Heritage Silk */
+    --gmds-texture-t03-url: none; /* CD-T03 V1.1 Royal Satin (Royal Navy Subtle) */
+    --gmds-texture-t04-url: none; /* CD-T04 Champagne Metal */
+    --gmds-texture-t05-url: none; /* CD-T05 Heritage Emboss */
+    --gmds-texture-t06-url: none; /* CD-T06 V1.1 Imperial Midnight (Founder Midnight Subtle) */
+    --gmds-texture-active-url: none;
+    --gmds-texture-intensity-founder-cap: 0.05;   /* Strictly 5% Max for THE FOUNDER */
+    --gmds-texture-intensity-concierge-cap: 0.04; /* Strictly 4% Max for THE CONCIERGE */
+    --gmds-texture-intensity-lifetime-cap: 0.03;  /* 3% Max for LIFETIME PRO */
+    --gmds-texture-intensity-pro-cap: 0.02;       /* 2% Max for CENDANA PRO */
+    --gmds-texture-intensity-starter-cap: 0.0;    /* 0% for Starter Free */
+    --gmds-texture-effective-intensity: 0;
+    --gmds-texture-effective-opacity: 0;
+
+    /* GMDS Master Iconography Tokens (IMP-02.2F) */
+    --gmds-icon-stroke-regular: 1.9;
+    --gmds-icon-stroke-standard: 2;
+    --gmds-icon-stroke-active: 2.2;
+    --gmds-icon-size-xs: 12px;
+    --gmds-icon-size-sm: 14px;
+    --gmds-icon-size-md: 16px;
+    --gmds-icon-size-nav: 20px;
+    --gmds-icon-size-lg: 24px;
+  }
+
+  :root[data-paper-tone='linen'] {
+    --kb-bg: #FEF7F3;
+    --kb-outer-bg: #EFECE4;
+  }
+
+  :root[data-paper-tone='ivory'] {
+    --kb-bg: #F6F1E4;
+    --kb-outer-bg: #EAE2CF;
+  }
+
+  :root[data-paper-tone='sage'] {
+    --kb-bg: #F2F6F2;
+    --kb-outer-bg: #E4ECE5;
+  }
+
+  :root[data-paper-tone='pure'] {
+    --kb-bg: #FFFFFF;
+    --kb-outer-bg: #F0F1F3;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --kb-bg: #121311;
+    --kb-outer-bg: #0A0B09;
+    --kb-surface: #1B1D1A;
+    --kb-linen: #242622;
+    --kb-linen-hover: #2E312B;
+    --kb-border: #2E312C;
+  }
+
+  html,
+  body {
+    background-color: var(--kb-bg);
+    overscroll-behavior-y: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar {
+    display: none !important;
+    width: 0px !important;
+    height: 0px !important;
+    background: transparent !important;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: #1F1D18;
+    overflow-x: clip;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  input,
+  textarea,
+  select,
+  [contenteditable="true"],
+  .allow-select {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  .dark body {
+    color: #F3F1EB;
+  }
+
+  .font-num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-display {
+    font-family: 'Cormorant Garamond', Georgia, serif;
+  }
+
+  .font-cinzel {
+    font-family: 'Cinzel', Georgia, serif;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.touch-scroll-x {
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}
+
+/* Mobile Viewport 320px–430px Responsive Hardening & Typography Readability */
+@media (max-width: 430px) {
+  html, body {
+    max-width: 100vw;
+    overflow-x: clip;
+    box-sizing: border-box;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+    word-break: break-word;
+    overflow-wrap: break-word;
+  }
+
+  /* Prevent clipped cards and horizontal overflow on small screens */
+  .mobile-safe-container {
+    width: 100%;
+    max-width: 100%;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+    overflow-x: hidden;
+  }
+
+  /* Prevent bottom navigation or floating bars from overflowing screen bounds */
+  .mobile-safe-dock {
+    max-width: calc(100vw - 1.25rem) !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+  }
+
+  /* Enhance readability for tiny text classes on mobile viewports */
+  .text-\[10px\] {
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+  }
+
+  /* Prevent squished, clipped, or shifted icons on mobile viewports */
+  svg, img {
+    flex-shrink: 0;
+  }
+}

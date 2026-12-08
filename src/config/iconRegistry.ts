@@ -1,0 +1,976 @@
+/**
+ * CENDANA Global Master Design System (GMDS) — Centralized Master Iconography Registry
+ * Spec: IMP-02.2F
+ *
+ * Guidelines:
+ * - Preserves existing Lucide React iconography, semantic mapping, sizes, stroke weights,
+ *   colors, accessibility (aria-hidden / aria-label), and responsive shrink-0 behavior.
+ * - Protects Navigation Royal Signature, Soraya Master Avatar, Membership Identity Badges,
+ *   and Private Founder/Concierge Emblems.
+ * - Uses official custom master icon assets ONLY when verified & available.
+ *   When unavailable, masterAssetAvailable remains false and existing Lucide icons are retained.
+ *   No synthetic replacement icons may be generated.
+ */
+
+import type { LucideIcon } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Bell,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Cloud,
+  CreditCard,
+  Crown,
+  Delete,
+  Download,
+  FileText,
+  FolderArchive,
+  Home,
+  LayoutGrid,
+  Lock,
+  LogOut,
+  Pencil,
+  PieChart,
+  Plus,
+  Receipt,
+  RotateCcw,
+  Search,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  Trash2,
+  TrendingUp,
+  User,
+  Wallet,
+  WifiOff,
+  X,
+} from 'lucide-react';
+
+export type CendanaIconDomain =
+  | 'navigation_signature'
+  | 'membership_identity'
+  | 'finance_core'
+  | 'wallet_assets'
+  | 'security_auth'
+  | 'system_utility'
+  | 'ai_advisor';
+
+export type CendanaIconSizeToken = 'xs' | 'sm' | 'md' | 'nav' | 'lg';
+
+export type CendanaIconSemanticKey =
+  | 'nav.home'
+  | 'nav.wallet'
+  | 'nav.add_transaction'
+  | 'nav.soraya_advisor'
+  | 'nav.account'
+  | 'nav.console_command'
+  | 'nav.console_workspaces'
+  | 'nav.console_notifications'
+  | 'nav.console_vault'
+  | 'nav.console_switch'
+  | 'nav.back'
+  | 'membership.founder'
+  | 'membership.concierge'
+  | 'membership.lifetime_pro'
+  | 'membership.pro'
+  | 'membership.locked'
+  | 'membership.quota_alert'
+  | 'finance.income'
+  | 'finance.expense'
+  | 'finance.transfer'
+  | 'finance.budget'
+  | 'finance.bill_calendar'
+  | 'finance.savings_goal'
+  | 'finance.investment'
+  | 'finance.receipt_scan'
+  | 'wallet.card'
+  | 'wallet.bank_account'
+  | 'security.shield'
+  | 'security.cloud_sync'
+  | 'security.logout'
+  | 'security.backspace'
+  | 'system.search'
+  | 'system.settings'
+  | 'system.edit'
+  | 'system.delete'
+  | 'system.confirm'
+  | 'system.success'
+  | 'system.close'
+  | 'system.download'
+  | 'system.refresh'
+  | 'system.warning'
+  | 'system.offline';
+
+export interface CendanaIconSpec {
+  key: CendanaIconSemanticKey;
+  code: string;
+  label: string;
+  domain: CendanaIconDomain;
+  lucideName: string;
+  component: LucideIcon;
+  defaultSize: CendanaIconSizeToken;
+  strokeWidthRegular: number;
+  strokeWidthActive: number;
+  colorSemanticToken: string;
+  isProtectedIdentity: boolean;
+  masterAssetFilename: string | null;
+  masterAssetPath: string | null;
+  masterAssetAvailable: boolean;
+  fallbackMode: 'lucide_existing' | 'custom_component_preserved';
+  accessibilityRule: {
+    decorativeAriaHidden: boolean;
+    minTouchTargetPx: number;
+    requiresResponsiveShrinkZero: boolean;
+  };
+}
+
+export const GMDS_ICON_SYSTEM_POLICY = {
+  version: 'GMDS-ICON-V1.0',
+  strokeRegular: 1.9,
+  strokeStandard: 2.0,
+  strokeActive: 2.2,
+  sizeMapPx: {
+    xs: 12,
+    sm: 14,
+    md: 16,
+    nav: 20,
+    lg: 24,
+  } as Record<CendanaIconSizeToken, number>,
+  sizeClassMap: {
+    xs: 'w-3 h-3 shrink-0',
+    sm: 'w-3.5 h-3.5 shrink-0',
+    md: 'w-4 h-4 shrink-0',
+    nav: 'w-[20px] h-[20px] shrink-0',
+    lg: 'w-6 h-6 shrink-0',
+  } as Record<CendanaIconSizeToken, string>,
+  masterIconPackAvailable: false, // Official standalone SVG/PNG master icon pack not yet supplied
+  protectedSubsystems: [
+    'Navigation Royal Signature (SculptedBottomNav)',
+    'Soraya Master Character & Avatar',
+    'Membership Identity (Founder Imperial Diamond, Concierge Gateway Signature, Pro/Lifetime)',
+    'Bank & E-Wallet Authentic Artwork Badges',
+  ],
+} as const;
+
+export const CENDANA_ICON_REGISTRY: Record<CendanaIconSemanticKey, CendanaIconSpec> = {
+  // === Navigation Royal Signature (Protected) ===
+  'nav.home': {
+    key: 'nav.home',
+    code: 'CD-IC-NAV01',
+    label: 'Beranda',
+    domain: 'navigation_signature',
+    lucideName: 'Home',
+    component: Home,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-antique-champagne',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.wallet': {
+    key: 'nav.wallet',
+    code: 'CD-IC-NAV02',
+    label: 'Wallet',
+    domain: 'navigation_signature',
+    lucideName: 'Wallet',
+    component: Wallet,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-antique-champagne',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.add_transaction': {
+    key: 'nav.add_transaction',
+    code: 'CD-IC-NAV03',
+    label: 'Catat Transaksi',
+    domain: 'navigation_signature',
+    lucideName: 'Plus',
+    component: Plus,
+    defaultSize: 'lg',
+    strokeWidthRegular: 2.2,
+    strokeWidthActive: 2.5,
+    colorSemanticToken: '--gmds-warm-ivory',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 52, requiresResponsiveShrinkZero: true },
+  },
+  'nav.soraya_advisor': {
+    key: 'nav.soraya_advisor',
+    code: 'CD-IC-NAV04',
+    label: 'Soraya AI Advisor',
+    domain: 'ai_advisor',
+    lucideName: 'Sparkles',
+    component: Sparkles,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-antique-champagne',
+    isProtectedIdentity: true,
+    masterAssetFilename: 'SorayaAvatar (Protected Master Cutout)',
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'custom_component_preserved',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.account': {
+    key: 'nav.account',
+    code: 'CD-IC-NAV05',
+    label: 'Akun',
+    domain: 'navigation_signature',
+    lucideName: 'User',
+    component: User,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-antique-champagne',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.console_command': {
+    key: 'nav.console_command',
+    code: 'CD-IC-CON01',
+    label: 'Command Console',
+    domain: 'navigation_signature',
+    lucideName: 'Crown',
+    component: Crown,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--founder-metallic-text',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.console_workspaces': {
+    key: 'nav.console_workspaces',
+    code: 'CD-IC-CON02',
+    label: 'Workspaces',
+    domain: 'navigation_signature',
+    lucideName: 'LayoutGrid',
+    component: LayoutGrid,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--founder-metallic-text',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.console_notifications': {
+    key: 'nav.console_notifications',
+    code: 'CD-IC-CON03',
+    label: 'Notifikasi',
+    domain: 'navigation_signature',
+    lucideName: 'Bell',
+    component: Bell,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--founder-metallic-text',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.console_vault': {
+    key: 'nav.console_vault',
+    code: 'CD-IC-CON04',
+    label: 'Vault',
+    domain: 'navigation_signature',
+    lucideName: 'FolderArchive',
+    component: FolderArchive,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--founder-metallic-text',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.console_switch': {
+    key: 'nav.console_switch',
+    code: 'CD-IC-CON05',
+    label: 'Kembali ke Living',
+    domain: 'navigation_signature',
+    lucideName: 'ArrowLeftRight',
+    component: ArrowLeftRight,
+    defaultSize: 'nav',
+    strokeWidthRegular: 1.9,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--founder-ivory-muted',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 48, requiresResponsiveShrinkZero: true },
+  },
+  'nav.back': {
+    key: 'nav.back',
+    code: 'CD-IC-NAV06',
+    label: 'Kembali',
+    domain: 'navigation_signature',
+    lucideName: 'ArrowLeft',
+    component: ArrowLeft,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-espresso',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 44, requiresResponsiveShrinkZero: true },
+  },
+
+  // === Membership Identity (Protected) ===
+  'membership.founder': {
+    key: 'membership.founder',
+    code: 'CD-IC-MEM01',
+    label: 'THE FOUNDER',
+    domain: 'membership_identity',
+    lucideName: 'Crown',
+    component: Crown,
+    defaultSize: 'xs',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--founder-metallic-text',
+    isProtectedIdentity: true,
+    masterAssetFilename: 'founder_emblem_symbol_transparent.webp (Private Bundle)',
+    masterAssetPath: null,
+    masterAssetAvailable: false, // Resolved exclusively at runtime via private authenticated bundle
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 24, requiresResponsiveShrinkZero: true },
+  },
+  'membership.concierge': {
+    key: 'membership.concierge',
+    code: 'CD-IC-MEM02',
+    label: 'THE CONCIERGE',
+    domain: 'membership_identity',
+    lucideName: 'ShieldCheck',
+    component: ShieldCheck,
+    defaultSize: 'xs',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-purple',
+    isProtectedIdentity: true,
+    masterAssetFilename: 'concierge_emblem_symbol_transparent.webp (Private Bundle)',
+    masterAssetPath: null,
+    masterAssetAvailable: false, // Resolved exclusively at runtime via private authenticated bundle
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 24, requiresResponsiveShrinkZero: true },
+  },
+  'membership.lifetime_pro': {
+    key: 'membership.lifetime_pro',
+    code: 'CD-IC-MEM03',
+    label: 'LIFETIME PRO',
+    domain: 'membership_identity',
+    lucideName: 'Crown',
+    component: Crown,
+    defaultSize: 'xs',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-antique-champagne',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 24, requiresResponsiveShrinkZero: true },
+  },
+  'membership.pro': {
+    key: 'membership.pro',
+    code: 'CD-IC-MEM04',
+    label: 'CENDANA PRO',
+    domain: 'membership_identity',
+    lucideName: 'Sparkles',
+    component: Sparkles,
+    defaultSize: 'xs',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-antique-champagne',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 24, requiresResponsiveShrinkZero: true },
+  },
+  'membership.locked': {
+    key: 'membership.locked',
+    code: 'CD-IC-MEM05',
+    label: 'Fitur Terkunci (Pro)',
+    domain: 'membership_identity',
+    lucideName: 'Lock',
+    component: Lock,
+    defaultSize: 'xs',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-gold-dark',
+    isProtectedIdentity: true,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 24, requiresResponsiveShrinkZero: true },
+  },
+  'membership.quota_alert': {
+    key: 'membership.quota_alert',
+    code: 'CD-IC-MEM06',
+    label: 'Batas Kuota',
+    domain: 'membership_identity',
+    lucideName: 'ShieldAlert',
+    component: ShieldAlert,
+    defaultSize: 'sm',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-gold-dark',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 24, requiresResponsiveShrinkZero: true },
+  },
+
+  // === Finance Core ===
+  'finance.income': {
+    key: 'finance.income',
+    code: 'CD-IC-FIN01',
+    label: 'Pemasukan',
+    domain: 'finance_core',
+    lucideName: 'ArrowDownLeft',
+    component: ArrowDownLeft,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-sage',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 32, requiresResponsiveShrinkZero: true },
+  },
+  'finance.expense': {
+    key: 'finance.expense',
+    code: 'CD-IC-FIN02',
+    label: 'Pengeluaran',
+    domain: 'finance_core',
+    lucideName: 'ArrowUpRight',
+    component: ArrowUpRight,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-terracotta',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 32, requiresResponsiveShrinkZero: true },
+  },
+  'finance.transfer': {
+    key: 'finance.transfer',
+    code: 'CD-IC-FIN03',
+    label: 'Transfer Antar Wallet',
+    domain: 'finance_core',
+    lucideName: 'ArrowLeftRight',
+    component: ArrowLeftRight,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-teal',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'finance.budget': {
+    key: 'finance.budget',
+    code: 'CD-IC-FIN04',
+    label: 'Budget Bulanan',
+    domain: 'finance_core',
+    lucideName: 'PieChart',
+    component: PieChart,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-royal-navy',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'finance.bill_calendar': {
+    key: 'finance.bill_calendar',
+    code: 'CD-IC-FIN05',
+    label: 'Tagihan & Kalender',
+    domain: 'finance_core',
+    lucideName: 'Calendar',
+    component: Calendar,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-royal-navy',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'finance.savings_goal': {
+    key: 'finance.savings_goal',
+    code: 'CD-IC-FIN06',
+    label: 'Target Tabungan (NabungYuk!!)',
+    domain: 'finance_core',
+    lucideName: 'Target',
+    component: Target,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-sage',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'finance.investment': {
+    key: 'finance.investment',
+    code: 'CD-IC-FIN07',
+    label: 'Investasi',
+    domain: 'finance_core',
+    lucideName: 'TrendingUp',
+    component: TrendingUp,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-sage',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'finance.receipt_scan': {
+    key: 'finance.receipt_scan',
+    code: 'CD-IC-FIN08',
+    label: 'Struk & Dokumen Transaksi',
+    domain: 'finance_core',
+    lucideName: 'Receipt',
+    component: Receipt,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-royal-navy',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+
+  // === Wallet & Assets ===
+  'wallet.card': {
+    key: 'wallet.card',
+    code: 'CD-IC-WAL01',
+    label: 'Kartu Bank & Kredit',
+    domain: 'wallet_assets',
+    lucideName: 'CreditCard',
+    component: CreditCard,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-royal-navy',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'wallet.bank_account': {
+    key: 'wallet.bank_account',
+    code: 'CD-IC-WAL02',
+    label: 'Dompet / Rekening',
+    domain: 'wallet_assets',
+    lucideName: 'Wallet',
+    component: Wallet,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-royal-navy',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+
+  // === Security & Auth ===
+  'security.shield': {
+    key: 'security.shield',
+    code: 'CD-IC-SEC01',
+    label: 'Keamanan & PIN',
+    domain: 'security_auth',
+    lucideName: 'ShieldCheck',
+    component: ShieldCheck,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-royal-navy',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'security.cloud_sync': {
+    key: 'security.cloud_sync',
+    code: 'CD-IC-SEC02',
+    label: 'Sinkronisasi Cloud',
+    domain: 'security_auth',
+    lucideName: 'Cloud',
+    component: Cloud,
+    defaultSize: 'sm',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-teal',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 24, requiresResponsiveShrinkZero: true },
+  },
+  'security.logout': {
+    key: 'security.logout',
+    code: 'CD-IC-SEC03',
+    label: 'Keluar',
+    domain: 'security_auth',
+    lucideName: 'LogOut',
+    component: LogOut,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-terracotta',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 44, requiresResponsiveShrinkZero: true },
+  },
+  'security.backspace': {
+    key: 'security.backspace',
+    code: 'CD-IC-SEC04',
+    label: 'Hapus Digit PIN',
+    domain: 'security_auth',
+    lucideName: 'Delete',
+    component: Delete,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-espresso',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 44, requiresResponsiveShrinkZero: true },
+  },
+
+  // === System & Utility ===
+  'system.search': {
+    key: 'system.search',
+    code: 'CD-IC-SYS01',
+    label: 'Cari',
+    domain: 'system_utility',
+    lucideName: 'Search',
+    component: Search,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-espresso',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'system.settings': {
+    key: 'system.settings',
+    code: 'CD-IC-SYS02',
+    label: 'Pengaturan',
+    domain: 'system_utility',
+    lucideName: 'Settings',
+    component: Settings,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-espresso',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 44, requiresResponsiveShrinkZero: true },
+  },
+  'system.edit': {
+    key: 'system.edit',
+    code: 'CD-IC-SYS03',
+    label: 'Edit',
+    domain: 'system_utility',
+    lucideName: 'Pencil',
+    component: Pencil,
+    defaultSize: 'sm',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-espresso',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'system.delete': {
+    key: 'system.delete',
+    code: 'CD-IC-SYS04',
+    label: 'Hapus',
+    domain: 'system_utility',
+    lucideName: 'Trash2',
+    component: Trash2,
+    defaultSize: 'sm',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-terracotta',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'system.confirm': {
+    key: 'system.confirm',
+    code: 'CD-IC-SYS05',
+    label: 'Konfirmasi',
+    domain: 'system_utility',
+    lucideName: 'Check',
+    component: Check,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-sage',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'system.success': {
+    key: 'system.success',
+    code: 'CD-IC-SYS06',
+    label: 'Berhasil / Lunas',
+    domain: 'system_utility',
+    lucideName: 'CheckCircle2',
+    component: CheckCircle2,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-sage',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'system.close': {
+    key: 'system.close',
+    code: 'CD-IC-SYS07',
+    label: 'Tutup',
+    domain: 'system_utility',
+    lucideName: 'X',
+    component: X,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-espresso',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 44, requiresResponsiveShrinkZero: true },
+  },
+  'system.download': {
+    key: 'system.download',
+    code: 'CD-IC-SYS08',
+    label: 'Unduh / Ekspor PDF',
+    domain: 'system_utility',
+    lucideName: 'Download',
+    component: Download,
+    defaultSize: 'sm',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-royal-navy',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'system.refresh': {
+    key: 'system.refresh',
+    code: 'CD-IC-SYS09',
+    label: 'Muat Ulang',
+    domain: 'system_utility',
+    lucideName: 'RotateCcw',
+    component: RotateCcw,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--gmds-royal-navy',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 44, requiresResponsiveShrinkZero: true },
+  },
+  'system.warning': {
+    key: 'system.warning',
+    code: 'CD-IC-SYS10',
+    label: 'Peringatan',
+    domain: 'system_utility',
+    lucideName: 'AlertTriangle',
+    component: AlertTriangle,
+    defaultSize: 'md',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-terracotta',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 36, requiresResponsiveShrinkZero: true },
+  },
+  'system.offline': {
+    key: 'system.offline',
+    code: 'CD-IC-SYS11',
+    label: 'Status Offline',
+    domain: 'system_utility',
+    lucideName: 'WifiOff',
+    component: WifiOff,
+    defaultSize: 'sm',
+    strokeWidthRegular: 2.0,
+    strokeWidthActive: 2.2,
+    colorSemanticToken: '--kb-gold-dark',
+    isProtectedIdentity: false,
+    masterAssetFilename: null,
+    masterAssetPath: null,
+    masterAssetAvailable: false,
+    fallbackMode: 'lucide_existing',
+    accessibilityRule: { decorativeAriaHidden: true, minTouchTargetPx: 24, requiresResponsiveShrinkZero: true },
+  },
+};
+
+export function resolveIconSpec(key: CendanaIconSemanticKey): CendanaIconSpec {
+  return CENDANA_ICON_REGISTRY[key];
+}
+
+export function getIconStrokeClass(active = false): string {
+  return active ? 'stroke-[2.2]' : 'stroke-[1.9]';
+}
+
+export function getIconSizeClass(size: CendanaIconSizeToken = 'md'): string {
+  return GMDS_ICON_SYSTEM_POLICY.sizeClassMap[size];
+}
+
+export function getMissingMasterIconAssetsAudit(): {
+  masterIconPackAvailable: boolean;
+  fallbackStrategy: string;
+  totalRegisteredIcons: number;
+  protectedCount: number;
+  missingCustomMasterIcons: Array<{
+    key: CendanaIconSemanticKey;
+    code: string;
+    domain: CendanaIconDomain;
+    retainedFallback: string;
+    status: 'RETAINING_LUCIDE_EXISTING' | 'PROTECTED_PRIVATE_BUNDLE';
+  }>;
+} {
+  const entries = Object.values(CENDANA_ICON_REGISTRY);
+  return {
+    masterIconPackAvailable: GMDS_ICON_SYSTEM_POLICY.masterIconPackAvailable,
+    fallbackStrategy: 'Retain existing lucide-react icons, sizes, stroke weights, colors, and protected components',
+    totalRegisteredIcons: entries.length,
+    protectedCount: entries.filter((item) => item.isProtectedIdentity).length,
+    missingCustomMasterIcons: entries.map((item) => ({
+      key: item.key,
+      code: item.code,
+      domain: item.domain,
+      retainedFallback: item.fallbackMode === 'custom_component_preserved' ? 'SorayaAvatar' : item.lucideName,
+      status:
+        item.masterAssetFilename && item.masterAssetFilename.includes('Private Bundle')
+          ? 'PROTECTED_PRIVATE_BUNDLE'
+          : 'RETAINING_LUCIDE_EXISTING',
+    })),
+  };
+}
+
+export { FileText };

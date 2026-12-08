@@ -1,0 +1,1060 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Permanent verified developer superuser identities (Founder only)
+    function isSuperuser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email.lower() == 'kstudioproject182@gmail.com' ||
+          request.auth.token.email.lower() == 'iffandedhy182@gmail.com'
+        );
+    }
+
+    // Concierge identity (commercial Pro / Concierge Suite, but restricted from administrative superuser overwrites)
+    function isConciergeUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'iffandedhy182@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalId(id) {
+      return id is string && id.size() <= 128 && (id.size() == 0 || id.matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() <= 20 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidOptionalDateString(val) {
+      return val is string && val.size() <= 20 && (val.size() == 0 || val.matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    function isValidOptionalPeriodString(val) {
+      return val is string && val.size() <= 7 && (val.size() == 0 || val.matches('^\\d{4}-\\d{2}$'));
+    }
+
+    function isValidHttpsUrl(val) {
+      return val is string && val.size() >= 8 && val.size() <= 300 && val.matches('^https://.*$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Entity validation blueprints (synchronized with firebase-blueprint.json)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'workspaceName', 'email',
+        'reminderLeadDays', 'autoReminderEnabled', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'displayName', 'workspaceName', 'email', 'avatarId', 'avatarDataUrl',
+        'reminderLeadDays', 'autoReminderEnabled',
+        'plan', 'planStatus', 'planCycle', 'expiresAt', 'role', 'grantedBy',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == userId &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+      data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 100 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+      (!('avatarId' in data) || (
+        data.avatarId in ['pria', 'wanita', 'wanita_elegan', 'maskot_ranger', 'kaito', 'soraya_ai', 'vip_hijab', 'orangtua_ayah', 'orangtua_ibu', 'anak_laki', 'anak_perempuan', 'developer_chelsea'] &&
+        (data.avatarId != 'developer_chelsea' || isSuperuser()) &&
+        (data.avatarId != 'vip_hijab' || isSuperuser() || (request.auth != null && request.auth.token.email is string && request.auth.token.email.lower() == 'untukstalkerya@gmail.com'))
+      )) &&
+      (!('avatarDataUrl' in data) || (data.avatarDataUrl is string && data.avatarDataUrl.size() <= 45000 && (data.avatarDataUrl.size() == 0 || data.avatarDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')))) &&
+      data.reminderLeadDays is number && data.reminderLeadDays >= 0 && data.reminderLeadDays <= 30 &&
+      data.autoReminderEnabled is bool &&
+      (!('plan' in data) || data.plan in ['free', 'pro']) &&
+      (!('planStatus' in data) || data.planStatus in ['active', 'expired', 'cancelled']) &&
+      (!('planCycle' in data) || data.planCycle in ['starter', 'trial', 'monthly', 'yearly', 'lifetime']) &&
+      (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40)) &&
+      (!('role' in data) || data.role in ['user', 'superuser']) &&
+      (!('grantedBy' in data) || (data.grantedBy is string && data.grantedBy.size() <= 200)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'orderId', 'planCycle', 'amount', 'gateway',
+        'paymentMethod', 'status', 'paidAt', 'expiresAt', 'checkoutUrl',
+        'note', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'orderId', 'planCycle', 'amount', 'gateway',
+        'paymentMethod', 'status', 'paidAt', 'expiresAt', 'checkoutUrl',
+        'note', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.orderId is string && data.orderId.size() >= 3 && data.orderId.size() <= 80 &&
+      data.planCycle in ['monthly', 'yearly', 'lifetime'] &&
+      data.amount is number && data.amount >= 0 && data.amount <= 100000000 &&
+      data.gateway in ['lynk', 'superuser'] &&
+      data.paymentMethod in ['qris', 'ewallet', 'va', 'manual_grant'] &&
+      data.status in ['pending', 'paid', 'expired', 'cancelled'] &&
+      data.paidAt is string && data.paidAt.size() <= 40 &&
+      data.expiresAt is string && data.expiresAt.size() <= 40 &&
+      data.checkoutUrl is string && data.checkoutUrl.size() <= 500 &&
+      data.note is string && data.note.size() <= 300 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidWallet(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'bankType', 'balance', 'isPrimary',
+        'colorTheme', 'note', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'name', 'bankType', 'balance', 'isPrimary',
+        'colorTheme', 'cardTier', 'note', 'sortOrder', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.ownerId == userId &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+      data.bankType is string && data.bankType.size() >= 1 && data.bankType.size() <= 40 &&
+      data.balance is number && data.balance >= 0 && data.balance <= 1000000000000 &&
+      data.isPrimary is bool &&
+      data.colorTheme in ['gold', 'teal', 'tan', 'forest', 'terracotta', 'slate'] &&
+      (!('cardTier' in data) || (data.cardTier is string && data.cardTier.size() <= 40 && data.cardTier.matches('^[a-z0-9_\\-]*$'))) &&
+      data.note is string && data.note.size() <= 120 &&
+      (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLoan(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'direction', 'loanType', 'personName', 'personPhone',
+        'principalAmount', 'remainingAmount', 'paidAmount', 'walletId',
+        'startDate', 'dueDate', 'tenorMonths', 'annualInterestRate', 'interestType',
+        'reminderEnabled', 'reminderDaysBefore', 'reminderFrequency', 'reminderSnoozedUntil',
+        'status', 'note', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'direction', 'loanType', 'personName', 'personPhone',
+        'principalAmount', 'remainingAmount', 'paidAmount', 'walletId',
+        'startDate', 'dueDate', 'tenorMonths', 'annualInterestRate', 'interestType',
+        'reminderEnabled', 'reminderDaysBefore', 'reminderFrequency', 'reminderSnoozedUntil',
+        'status', 'note', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.ownerId == userId &&
+      data.direction in ['payable', 'receivable'] &&
+      data.loanType in ['cash', 'credit'] &&
+      data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 100 &&
+      data.personPhone is string && data.personPhone.size() <= 30 &&
+      data.principalAmount is number && data.principalAmount > 0 && data.principalAmount <= 1000000000000 &&
+      data.remainingAmount is number && data.remainingAmount >= 0 && data.remainingAmount <= 1000000000000 &&
+      data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 1000000000000 &&
+      isValidOptionalId(data.walletId) &&
+      isValidDateString(data.startDate) &&
+      isValidDateString(data.dueDate) &&
+      data.tenorMonths is number && data.tenorMonths >= 0 && data.tenorMonths <= 600 &&
+      data.annualInterestRate is number && data.annualInterestRate >= 0 && data.annualInterestRate <= 200 &&
+      data.interestType in ['effective', 'flat', 'tiered'] &&
+      data.reminderEnabled is bool &&
+      data.reminderDaysBefore is number && data.reminderDaysBefore >= 0 && data.reminderDaysBefore <= 30 &&
+      data.reminderFrequency in ['once', 'monthly', 'weekly'] &&
+      isValidOptionalDateString(data.reminderSnoozedUntil) &&
+      data.status in ['active', 'paid'] &&
+      data.note is string && data.note.size() <= 500 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'type', 'amount', 'adminFee', 'walletId', 'toWalletId',
+        'categoryId', 'categoryName', 'title', 'date', 'time', 'personName',
+        'place', 'needOrWant', 'linkedLoanId', 'note', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'type', 'amount', 'adminFee', 'walletId', 'toWalletId',
+        'categoryId', 'categoryName', 'title', 'date', 'time', 'personName',
+        'place', 'needOrWant', 'linkedLoanId', 'note', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.ownerId == userId &&
+      data.type in ['expense', 'income', 'transfer', 'loan_disburse', 'loan_repayment'] &&
+      data.amount is number && data.amount > 0 && data.amount <= 1000000000000 &&
+      data.adminFee is number && data.adminFee >= 0 && data.adminFee <= 1000000000 &&
+      isValidOptionalId(data.walletId) &&
+      isValidOptionalId(data.toWalletId) &&
+      isValidOptionalId(data.categoryId) &&
+      data.categoryName is string && data.categoryName.size() <= 60 &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+      isValidDateString(data.date) &&
+      data.time is string && data.time.size() <= 10 &&
+      data.personName is string && data.personName.size() <= 100 &&
+      data.place is string && data.place.size() <= 100 &&
+      data.needOrWant in ['need', 'want', 'none', 'qris', 'virtual_account', 'transfer_bank'] &&
+      isValidOptionalId(data.linkedLoanId) &&
+      data.note is string && data.note.size() <= 500 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'type', 'icon', 'colorTheme',
+        'monthlyBudget', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'name', 'type', 'icon', 'colorTheme',
+        'monthlyBudget', 'sortOrder', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.ownerId == userId &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+      data.type in ['expense', 'income'] &&
+      data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 40 &&
+      data.colorTheme in ['gold', 'teal', 'tan', 'forest', 'terracotta', 'slate'] &&
+      data.monthlyBudget is number && data.monthlyBudget >= 0 && data.monthlyBudget <= 1000000000000 &&
+      (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSavingsGoal(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'description', 'targetAmount', 'currentAmount',
+        'targetDate', 'colorTheme', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'title', 'description', 'targetAmount', 'currentAmount',
+        'targetDate', 'colorTheme', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.ownerId == userId &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+      data.description is string && data.description.size() <= 300 &&
+      data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 1000000000000 &&
+      data.currentAmount is number && data.currentAmount >= 0 && data.currentAmount <= 1000000000000 &&
+      isValidOptionalDateString(data.targetDate) &&
+      data.colorTheme in ['gold', 'teal', 'tan', 'forest', 'terracotta', 'slate'] &&
+      data.status in ['active', 'completed'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidBill(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'category', 'paymentMethod', 'dueDay',
+        'amount', 'adminFee', 'walletId', 'reminderDaysBefore',
+        'lastPaidPeriod', 'paidPeriods', 'isActive', 'note',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'title', 'category', 'paymentMethod', 'dueDay',
+        'amount', 'adminFee', 'walletId', 'reminderDaysBefore',
+        'lastPaidPeriod', 'paidPeriods', 'isActive', 'note',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.ownerId == userId &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+      data.category in ['Tagihan Rutin', 'Cicilan', 'Utilitas & Rumah', 'Langganan'] &&
+      data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 60 &&
+      data.dueDay is number && data.dueDay >= 1 && data.dueDay <= 31 &&
+      data.amount is number && data.amount > 0 && data.amount <= 1000000000000 &&
+      data.adminFee is number && data.adminFee >= 0 && data.adminFee <= 1000000000 &&
+      isValidOptionalId(data.walletId) &&
+      data.reminderDaysBefore is number && data.reminderDaysBefore >= 0 && data.reminderDaysBefore <= 30 &&
+      isValidOptionalPeriodString(data.lastPaidPeriod) &&
+      data.paidPeriods is list && data.paidPeriods.size() <= 24 &&
+      (data.paidPeriods.size() == 0 || isValidOptionalPeriodString(data.paidPeriods[0])) &&
+      data.isActive is bool &&
+      data.note is string && data.note.size() <= 300 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidProSubscriber(data) {
+      return data.keys().hasAll([
+        'email', 'displayName', 'planCycle', 'amountPaid', 'paymentMethod',
+        'orderId', 'paidDate', 'expiresAt', 'status', 'note',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'email', 'displayName', 'planCycle', 'amountPaid', 'paymentMethod',
+        'orderId', 'paidDate', 'expiresAt', 'status', 'note',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+      data.planCycle in ['monthly', 'yearly', 'lifetime'] &&
+      data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= 100000000 &&
+      data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+      data.orderId is string && data.orderId.size() <= 80 &&
+      isValidDateString(data.paidDate) &&
+      isValidOptionalDateString(data.expiresAt) &&
+      data.status in ['active', 'pending', 'expired'] &&
+      data.note is string && data.note.size() <= 300 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidProPricingConfig(data) {
+      return data.keys().hasAll([
+        'monthlyAmount', 'monthlyNormalAmount', 'yearlyAmount', 'yearlyNormalAmount',
+        'promoBannerEnabled', 'promoBannerText', 'paywallHeadline', 'paywallSubheadline',
+        'monthlyBadge', 'monthlySubtitle', 'yearlyBadge', 'yearlyHighlightNote',
+        'monthlyPaymentLink', 'yearlyPaymentLink', 'updatedBy', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'monthlyAmount', 'monthlyNormalAmount', 'yearlyAmount', 'yearlyNormalAmount',
+        'promoBannerEnabled', 'promoBannerText', 'paywallHeadline', 'paywallSubheadline',
+        'monthlyBadge', 'monthlySubtitle', 'yearlyBadge', 'yearlyHighlightNote',
+        'monthlyPaymentLink', 'yearlyPaymentLink', 'comparisonRows', 'updatedBy', 'updatedAt'
+      ]) &&
+      data.monthlyAmount is number && data.monthlyAmount >= 0 && data.monthlyAmount <= 100000000 &&
+      data.monthlyNormalAmount is number && data.monthlyNormalAmount >= 0 && data.monthlyNormalAmount <= 100000000 &&
+      data.yearlyAmount is number && data.yearlyAmount >= 0 && data.yearlyAmount <= 100000000 &&
+      data.yearlyNormalAmount is number && data.yearlyNormalAmount >= 0 && data.yearlyNormalAmount <= 100000000 &&
+      data.promoBannerEnabled is bool &&
+      data.promoBannerText is string && data.promoBannerText.size() <= 180 &&
+      data.paywallHeadline is string && data.paywallHeadline.size() <= 120 &&
+      data.paywallSubheadline is string && data.paywallSubheadline.size() <= 260 &&
+      data.monthlyBadge is string && data.monthlyBadge.size() >= 1 && data.monthlyBadge.size() <= 60 &&
+      data.monthlySubtitle is string && data.monthlySubtitle.size() >= 1 && data.monthlySubtitle.size() <= 180 &&
+      data.yearlyBadge is string && data.yearlyBadge.size() >= 1 && data.yearlyBadge.size() <= 60 &&
+      data.yearlyHighlightNote is string && data.yearlyHighlightNote.size() >= 1 && data.yearlyHighlightNote.size() <= 140 &&
+      isValidHttpsUrl(data.monthlyPaymentLink) &&
+      isValidHttpsUrl(data.yearlyPaymentLink) &&
+      (!('comparisonRows' in data) || (
+        data.comparisonRows is list &&
+        data.comparisonRows.size() >= 1 &&
+        data.comparisonRows.size() <= 20 &&
+        data.comparisonRows[0] is map &&
+        data.comparisonRows[0].keys().hasAll(['feature', 'freeValue', 'proValue']) &&
+        data.comparisonRows[0].keys().hasOnly(['feature', 'freeValue', 'proValue']) &&
+        data.comparisonRows[0].feature is string && data.comparisonRows[0].feature.size() >= 1 && data.comparisonRows[0].feature.size() <= 100 &&
+        data.comparisonRows[0].freeValue is string && data.comparisonRows[0].freeValue.size() >= 1 && data.comparisonRows[0].freeValue.size() <= 80 &&
+        data.comparisonRows[0].proValue is string && data.comparisonRows[0].proValue.size() >= 1 && data.comparisonRows[0].proValue.size() <= 100
+      )) &&
+      data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 200 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGuideChapterItem(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'number', 'title', 'badge', 'summary', 'steps', 'proTip']) &&
+        item.keys().hasOnly(['id', 'number', 'title', 'badge', 'summary', 'steps', 'proTip']) &&
+        item.id is string && item.id.size() >= 1 && item.id.size() <= 80 &&
+        item.number is string && item.number.size() >= 1 && item.number.size() <= 10 &&
+        item.title is string && item.title.size() >= 1 && item.title.size() <= 140 &&
+        item.badge in ['Gratis & Pro', 'Khusus Pro', 'Akses Akun'] &&
+        item.summary is string && item.summary.size() >= 1 && item.summary.size() <= 600 &&
+        item.steps is list && item.steps.size() >= 1 && item.steps.size() <= 15 &&
+        item.steps[0] is string && item.steps[0].size() >= 1 && item.steps[0].size() <= 400 &&
+        item.proTip is string && item.proTip.size() <= 450;
+    }
+
+    function isValidOfficialGuideConfig(data) {
+      return data.keys().hasAll(['introNote', 'chapters', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['introNote', 'chapters', 'updatedBy', 'updatedAt']) &&
+        data.introNote is string && data.introNote.size() >= 1 && data.introNote.size() <= 700 &&
+        data.chapters is list && data.chapters.size() >= 1 && data.chapters.size() <= 20 &&
+        isValidGuideChapterItem(data.chapters[0]) &&
+        data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 200 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFeatureStatusConfig(data) {
+      return data.keys().hasAll(['aiAdvisorMaintenance', 'aiAdvisorNote', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['aiAdvisorMaintenance', 'aiAdvisorNote', 'updatedBy', 'updatedAt']) &&
+        data.aiAdvisorMaintenance is bool &&
+        data.aiAdvisorNote is string && data.aiAdvisorNote.size() <= 260 &&
+        data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 200 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReleaseNoteItem(item) {
+      return item is map &&
+        item.keys().hasAll(['version', 'date', 'type', 'summary', 'highlights']) &&
+        item.keys().hasOnly(['version', 'date', 'type', 'summary', 'highlights']) &&
+        item.version is string && item.version.size() >= 1 && item.version.size() <= 24 &&
+        item.date is string && item.date.size() >= 1 && item.date.size() <= 40 &&
+        item.type in ['Fitur Baru', 'Pembaruan & Maintenance', 'Rilis Mayor', ''] &&
+        item.summary is string && item.summary.size() >= 1 && item.summary.size() <= 200 &&
+        item.highlights is list && item.highlights.size() >= 1 && item.highlights.size() <= 15 &&
+        item.highlights[0] is string && item.highlights[0].size() >= 1 && item.highlights[0].size() <= 320;
+    }
+
+    function isValidAboutAppConfig(data) {
+      return data.keys().hasAll(['tagline', 'description', 'features', 'releases', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['tagline', 'description', 'features', 'releases', 'updatedBy', 'updatedAt']) &&
+        data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 120 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 900 &&
+        data.features is list && data.features.size() >= 1 && data.features.size() <= 15 &&
+        data.features[0] is string && data.features[0].size() >= 1 && data.features[0].size() <= 300 &&
+        data.releases is list && data.releases.size() >= 1 && data.releases.size() <= 30 &&
+        isValidReleaseNoteItem(data.releases[0]) &&
+        data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 200 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDevSupportConfig(data) {
+      return data.keys().hasAll([
+        'studioName', 'studioSubtitle', 'appTitle', 'appDescription',
+        'ctaLabel', 'ctaUrl', 'privacyLabel', 'supportEmail',
+        'copyrightText', 'updatedBy', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'studioName', 'studioSubtitle', 'appTitle', 'appDescription',
+        'ctaLabel', 'ctaUrl', 'privacyLabel', 'supportEmail',
+        'copyrightText', 'updatedBy', 'updatedAt'
+      ]) &&
+      data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 100 &&
+      data.studioSubtitle is string && data.studioSubtitle.size() >= 1 && data.studioSubtitle.size() <= 220 &&
+      data.appTitle is string && data.appTitle.size() >= 1 && data.appTitle.size() <= 120 &&
+      data.appDescription is string && data.appDescription.size() >= 1 && data.appDescription.size() <= 900 &&
+      data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 60 &&
+      isValidHttpsUrl(data.ctaUrl) &&
+      data.privacyLabel is string && data.privacyLabel.size() >= 1 && data.privacyLabel.size() <= 60 &&
+      data.supportEmail is string && data.supportEmail.size() >= 3 && data.supportEmail.size() <= 200 &&
+      data.copyrightText is string && data.copyrightText.size() >= 1 && data.copyrightText.size() <= 120 &&
+      data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 200 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAppReview(data, reviewId) {
+      return data.keys().hasAll([
+        'authorUid', 'authorName', 'rating', 'title', 'comment', 'isPublic', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'authorUid', 'authorName', 'rating', 'title', 'comment', 'isPublic', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.authorUid) &&
+      data.authorUid == request.auth.uid &&
+      data.authorUid == reviewId &&
+      data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+      data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+      data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 600 &&
+      data.isPublic is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAppReviewVote(data) {
+      return data.keys().hasAll(['reviewId', 'voterUid', 'isHelpful', 'createdAt']) &&
+        data.keys().hasOnly(['reviewId', 'voterUid', 'isHelpful', 'createdAt']) &&
+        isValidId(data.reviewId) &&
+        isValidId(data.voterUid) &&
+        data.voterUid == request.auth.uid &&
+        data.isHelpful is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDevNotification(data) {
+      return data.keys().hasAll([
+        'type', 'title', 'message', 'actorUid', 'actorEmail', 'actorName',
+        'planCycle', 'amount', 'orderId', 'paymentMethod', 'isRead', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'type', 'title', 'message', 'actorUid', 'actorEmail', 'actorName',
+        'planCycle', 'amount', 'orderId', 'paymentMethod', 'isRead', 'createdAt', 'readAt'
+      ]) &&
+      data.type in ['email_register', 'subscription_checkout', 'subscription_paid'] &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+      data.message is string && data.message.size() >= 1 && data.message.size() <= 360 &&
+      isValidOptionalId(data.actorUid) &&
+      data.actorEmail is string && data.actorEmail.size() <= 200 &&
+      data.actorName is string && data.actorName.size() <= 100 &&
+      data.planCycle in ['', 'monthly', 'yearly', 'lifetime'] &&
+      data.amount is number && data.amount >= 0 && data.amount <= 100000000 &&
+      data.orderId is string && data.orderId.size() <= 80 &&
+      data.paymentMethod is string && data.paymentMethod.size() <= 40 &&
+      data.isRead is bool &&
+      data.createdAt is timestamp &&
+      (!('readAt' in data) || data.readAt is timestamp);
+    }
+
+    function isValidFeatureUpdate(data) {
+      return data.keys().hasAll([
+        'version', 'title', 'summary', 'highlights', 'releaseDate',
+        'status', 'createdBy', 'verifiedBy', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'version', 'title', 'summary', 'highlights', 'releaseDate',
+        'status', 'createdBy', 'verifiedBy', 'createdAt', 'updatedAt', 'verifiedAt'
+      ]) &&
+      data.version is string && data.version.size() >= 1 && data.version.size() <= 30 &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+      data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+      data.highlights is list && data.highlights.size() <= 10 &&
+      (data.highlights.size() == 0 || (data.highlights[0] is string && data.highlights[0].size() <= 240)) &&
+      data.releaseDate is string && data.releaseDate.size() <= 20 &&
+      data.status in ['pending', 'verified'] &&
+      data.createdBy is string && data.createdBy.size() <= 100 &&
+      data.verifiedBy is string && data.verifiedBy.size() <= 100 &&
+      (
+        (data.status == 'pending' && data.verifiedBy == '') ||
+        (data.status == 'verified' && data.verifiedBy.size() >= 2)
+      ) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp &&
+      (!('verifiedAt' in data) || data.verifiedAt is timestamp);
+    }
+
+    function isValidDebt(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'creditor', 'totalAmount', 'remainingAmount',
+        'dueDate', 'type', 'status', 'note', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'title', 'creditor', 'totalAmount', 'remainingAmount',
+        'dueDate', 'type', 'status', 'note', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+      data.creditor is string && data.creditor.size() >= 1 && data.creditor.size() <= 60 &&
+      data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000000 &&
+      data.remainingAmount is number && data.remainingAmount >= 0 && data.remainingAmount <= 1000000000000 &&
+      data.dueDate is string && data.dueDate.size() <= 20 &&
+      data.type in ['utang_saya', 'piutang'] &&
+      data.status in ['active', 'lunas'] &&
+      data.note is string && data.note.size() <= 300 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidInvestment(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'category', 'initialCapital', 'currentValue',
+        'date', 'note', 'colorTheme', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'name', 'category', 'initialCapital', 'currentValue',
+        'date', 'note', 'colorTheme', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      data.category in ['Emas', 'Reksadana', 'Saham', 'Kripto', 'Deposito', 'Properti', 'Lainnya'] &&
+      data.initialCapital is number && data.initialCapital >= 0 && data.initialCapital <= 1000000000000 &&
+      data.currentValue is number && data.currentValue >= 0 && data.currentValue <= 1000000000000 &&
+      data.date is string && data.date.size() <= 20 &&
+      data.note is string && data.note.size() <= 300 &&
+      data.colorTheme in ['gold', 'teal', 'tan', 'forest', 'terracotta', 'slate'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // User profile (PII strictly isolated to owner or verified superuser)
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId);
+      allow list: if isSuperuser();
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().keys().hasAll([
+          'plan', 'planStatus', 'planCycle', 'expiresAt', 'role', 'grantedBy'
+        ])
+        && (
+          (isSuperuser() && incoming().plan == 'pro' && incoming().planStatus == 'active' && incoming().planCycle == 'lifetime' && incoming().role == 'superuser') ||
+          (!isSuperuser() && incoming().plan == 'free' && incoming().planStatus == 'active' && incoming().planCycle == 'starter' && incoming().expiresAt == '' && incoming().role == 'user' && incoming().grantedBy == '') ||
+          (!isSuperuser() && incoming().plan == 'pro' && incoming().planStatus == 'active' && incoming().planCycle == 'trial' && incoming().expiresAt is string && incoming().expiresAt.size() >= 10 && incoming().expiresAt.size() <= 40 && incoming().role == 'user' && incoming().grantedBy == 'email_trial_7d')
+        )
+        && (!('avatarId' in incoming()) || !(incoming().avatarId in ['wanita_elegan', 'maskot_ranger', 'kaito', 'soraya_ai']) || isSuperuser() || (incoming().plan == 'pro' && incoming().planStatus == 'active'))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner updates non-privilege profile preferences
+          (
+            isVerifiedOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'workspaceName', 'avatarId', 'avatarDataUrl', 'reminderLeadDays', 'autoReminderEnabled', 'updatedAt'
+            ])
+            && (
+              !('avatarId' in incoming().diff(existing()).affectedKeys())
+              || !(incoming().avatarId in ['wanita_elegan', 'maskot_ranger', 'kaito', 'soraya_ai'])
+              || isSuperuser()
+              || (existing().plan == 'pro' && existing().planStatus == 'active')
+            )
+          ) ||
+          // Action 2: One-time safe backfill of subscription metadata on legacy profiles
+          (
+            isVerifiedOwner(userId)
+            && !('plan' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan', 'planStatus', 'planCycle', 'expiresAt', 'role', 'grantedBy', 'updatedAt'
+            ])
+            && (
+              (isSuperuser() && incoming().plan == 'pro' && incoming().planStatus == 'active' && incoming().planCycle == 'lifetime' && incoming().role == 'superuser') ||
+              (!isSuperuser() && incoming().plan == 'free' && incoming().planStatus == 'active' && incoming().planCycle == 'starter' && incoming().expiresAt == '' && incoming().role == 'user' && incoming().grantedBy == '')
+            )
+          ) ||
+          // Action 3: Superuser (verified founder/developer accounts) grants or revokes Pro on user accounts
+          (
+            isSuperuser()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan', 'planStatus', 'planCycle', 'expiresAt', 'grantedBy', 'updatedAt'
+            ])
+          ) ||
+          // Action 4: Verified superuser ensures own profile document stays synced as developer
+          (
+            isSuperuser()
+            && isVerifiedOwner(userId)
+            && incoming().plan == 'pro'
+            && incoming().planStatus == 'active'
+            && incoming().planCycle == 'lifetime'
+            && incoming().expiresAt == ''
+            && incoming().role == 'superuser'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan', 'planStatus', 'planCycle', 'expiresAt', 'role', 'grantedBy', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId);
+
+      // Subscription invoices subcollection
+      match /invoices/{invoiceId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(invoiceId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isValidId(userId)
+          && isValidId(invoiceId)
+          && isValidInvoice(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && (
+            (isVerifiedOwner(userId) && incoming().ownerId == request.auth.uid && incoming().status == 'pending' && incoming().gateway == 'lynk') ||
+            (isSuperuser() && incoming().gateway == 'superuser')
+          );
+        allow update: if isValidId(userId)
+          && isValidId(invoiceId)
+          && isValidInvoice(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().orderId == existing().orderId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isVerifiedOwner(userId) && existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (isSuperuser() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAt', 'expiresAt', 'note', 'updatedAt']))
+          );
+        allow delete: if isSuperuser() && isValidId(userId) && isValidId(invoiceId);
+      }
+
+      // Wallets subcollection
+      match /wallets/{walletId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(walletId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(walletId)
+          && isValidWallet(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(walletId)
+          && isValidWallet(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'bankType', 'balance', 'isPrimary', 'colorTheme', 'cardTier', 'note', 'sortOrder', 'updatedAt'
+            ])
+          );
+        allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(walletId);
+      }
+
+      // Loans (Utang Piutang KasBon) subcollection
+      match /loans/{loanId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(loanId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(loanId)
+          && isValidLoan(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(loanId)
+          && isValidLoan(incoming(), userId)
+          && existing().status != 'paid'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['remainingAmount', 'paidAmount', 'status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reminderEnabled', 'reminderDaysBefore', 'reminderFrequency', 'reminderSnoozedUntil', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'direction', 'loanType', 'personName', 'personPhone',
+              'principalAmount', 'remainingAmount', 'paidAmount', 'walletId',
+              'startDate', 'dueDate', 'tenorMonths', 'annualInterestRate', 'interestType',
+              'reminderEnabled', 'reminderDaysBefore', 'reminderFrequency', 'reminderSnoozedUntil',
+              'status', 'note', 'updatedAt'
+            ])
+          );
+        allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(loanId);
+      }
+
+      // Kelola Pinjaman (Debts) subcollection — cloud-synced across devices
+      match /debts/{debtId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(debtId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(debtId)
+          && isValidDebt(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(debtId)
+          && isValidDebt(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'creditor', 'totalAmount', 'remainingAmount',
+            'dueDate', 'type', 'status', 'note', 'updatedAt'
+          ]);
+        allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(debtId);
+      }
+
+      // Investments subcollection — cloud-synced across devices
+      match /investments/{investmentId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(investmentId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(investmentId)
+          && isValidInvestment(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(investmentId)
+          && isValidInvestment(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'initialCapital', 'currentValue',
+            'date', 'note', 'colorTheme', 'updatedAt'
+          ]);
+        allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(investmentId);
+      }
+
+      // Transactions subcollection
+      match /transactions/{transactionId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'type', 'amount', 'adminFee', 'walletId', 'toWalletId',
+              'categoryId', 'categoryName', 'title', 'date', 'time',
+              'personName', 'place', 'needOrWant', 'linkedLoanId', 'note', 'updatedAt'
+            ])
+          );
+        allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(transactionId);
+      }
+
+      // Categories subcollection
+      match /categories/{categoryId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(categoryId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && isValidCategory(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && isValidCategory(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['monthlyBudget', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'type', 'icon', 'colorTheme', 'monthlyBudget', 'sortOrder', 'updatedAt'
+            ])
+          );
+        allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(categoryId);
+      }
+
+      // NabungYuk!! Savings Goals subcollection
+      match /savingsGoals/{goalId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(goalId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(goalId)
+          && isValidSavingsGoal(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(goalId)
+          && isValidSavingsGoal(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentAmount', 'status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'targetAmount', 'currentAmount',
+              'targetDate', 'colorTheme', 'status', 'updatedAt'
+            ])
+          );
+        allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(goalId);
+      }
+
+      // Monthly Fixed Recurring Bills (Pengingat Tagihan) subcollection
+      match /bills/{billId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(billId);
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(billId)
+          && isValidBill(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(billId)
+          && isValidBill(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastPaidPeriod', 'paidPeriods', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'paymentMethod', 'dueDay', 'amount', 'adminFee',
+              'walletId', 'reminderDaysBefore', 'lastPaidPeriod', 'paidPeriods',
+              'isActive', 'note', 'updatedAt'
+            ])
+          );
+        allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(billId);
+      }
+    }
+
+    // Developer-only Pro Upgrade Payment & Subscriber Tracking
+    match /proSubscribers/{subscriberId} {
+      allow get: if isSuperuser() && isValidId(subscriberId);
+      allow list: if isSuperuser();
+      allow create: if isSuperuser()
+        && isValidId(subscriberId)
+        && isValidProSubscriber(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperuser()
+        && isValidId(subscriberId)
+        && isValidProSubscriber(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'planCycle', 'amountPaid', 'paymentMethod',
+          'orderId', 'paidDate', 'expiresAt', 'status', 'note', 'updatedAt'
+        ]);
+      allow delete: if isSuperuser() && isValidId(subscriberId);
+    }
+
+    // Developer-only real-time notifications for new email registrations and subscription payments
+    match /devNotifications/{notificationId} {
+      allow get: if isSuperuser() && isValidId(notificationId);
+      allow list: if isSuperuser();
+      allow create: if isValidId(notificationId)
+        && isValidDevNotification(incoming())
+        && incoming().createdAt == request.time
+        && (
+          (
+            isSignedIn()
+            && incoming().actorUid == request.auth.uid
+            && incoming().isRead == false
+            && !('readAt' in incoming())
+            && (
+              (incoming().type == 'email_register' && notificationId == ('reg_' + request.auth.uid)) ||
+              (incoming().type == 'subscription_checkout' && notificationId.matches('^chk_[a-zA-Z0-9_\\-]+$'))
+            )
+          ) ||
+          isSuperuser()
+        );
+      allow update: if isSuperuser()
+        && isValidId(notificationId)
+        && isValidDevNotification(incoming())
+        && incoming().type == existing().type
+        && incoming().actorUid == existing().actorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'readAt']);
+      allow delete: if isSuperuser() && isValidId(notificationId);
+    }
+
+    // Customer Rating & Reviews (no PII; one review per signed-in user, readable by signed-in users)
+    match /appReviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(reviewId)
+        && isValidAppReview(incoming(), reviewId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().authorUid == reviewId
+        && incoming().isPublic == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(reviewId)
+        && isValidAppReview(incoming(), reviewId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().isPublic == true
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'authorName', 'rating', 'title', 'comment', 'updatedAt'
+        ]);
+      allow delete: if (isSignedIn() && resource.data.authorUid == request.auth.uid) || isSuperuser();
+    }
+
+    // Helpful Votes for Customer Reviews (deterministic ID: reviewId + '_' + voterUid)
+    match /appReviewVotes/{voteId} {
+      allow get: if isSignedIn() && isValidId(voteId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(voteId)
+        && isValidAppReviewVote(incoming())
+        && incoming().voterUid == request.auth.uid
+        && voteId == (incoming().reviewId + '_' + request.auth.uid)
+        && incoming().isHelpful == true
+        && incoming().createdAt == request.time;
+      allow delete: if (isSignedIn() && existing().voterUid == request.auth.uid) || isSuperuser();
+    }
+
+    // Global Paywall Pricing, Legal Docs, Feature Status, About App, Dev Support & Official Guide Configuration
+    match /appConfig/{configId} {
+      allow read: if configId in ['pricing', 'legal_docs', 'feature_status', 'about_app', 'dev_support', 'official_guide'];
+      allow create, update: if isSuperuser()
+        && (
+          (configId == 'pricing' && isValidProPricingConfig(incoming()) && incoming().updatedAt == request.time) ||
+          (configId == 'legal_docs' && incoming().updatedAt == request.time) ||
+          (configId == 'feature_status' && isValidFeatureStatusConfig(incoming()) && incoming().updatedAt == request.time) ||
+          (configId == 'about_app' && isValidAboutAppConfig(incoming()) && incoming().updatedAt == request.time) ||
+          (configId == 'dev_support' && isValidDevSupportConfig(incoming()) && incoming().updatedAt == request.time) ||
+          (configId == 'official_guide' && isValidOfficialGuideConfig(incoming()) && incoming().updatedAt == request.time)
+        );
+      allow delete: if isSuperuser() && configId in ['pricing', 'legal_docs', 'official_guide', 'feature_status', 'about_app', 'dev_support'];
+    }
+
+    // Real-Time Feature Update Notifications (GOD MODE verifies before non-developer users can read)
+    match /featureUpdates/{updateId} {
+      allow get: if isValidId(updateId) && (
+        isSuperuser() ||
+        (isSignedIn() && resource.data.status == 'verified')
+      );
+      allow list: if isSuperuser() || (isSignedIn() && resource.data.status == 'verified');
+      allow create: if isSuperuser()
+        && isValidId(updateId)
+        && isValidFeatureUpdate(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status == 'pending' ||
+          (incoming().status == 'verified' && 'verifiedAt' in incoming() && incoming().verifiedAt == request.time)
+        );
+      allow update: if isSuperuser()
+        && isValidId(updateId)
+        && isValidFeatureUpdate(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'version', 'title', 'summary', 'highlights', 'releaseDate',
+          'status', 'verifiedBy', 'verifiedAt', 'updatedAt'
+        ])
+        && (
+          incoming().status == 'pending' ||
+          ('verifiedAt' in incoming() && incoming().verifiedAt is timestamp)
+        );
+      allow delete: if isSuperuser() && isValidId(updateId);
+    }
+  }
+}

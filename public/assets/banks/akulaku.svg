@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 80" width="250" height="80" role="img" aria-label="Akulaku">
+  <rect x="8" y="13" width="54" height="54" rx="14" fill="#E52D27"/>
+  <!-- Stylized Akulaku A-wings mark -->
+  <path d="M35 22 21 56h7.2l3-7.5h7.6l3 7.5H49L35 22Zm-1.8 20.5 1.8-5.2 1.8 5.2h-3.6Z" fill="#FFFFFF"/>
+  <text x="72" y="50" font-family="'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif" font-size="33" font-weight="800" fill="#E52D27" letter-spacing="-0.7">Akulaku</text>
+</svg>

@@ -1,0 +1,10 @@
+{
+  "name": "CENDANA NextGen of KasBon by KSP182",
+  "description": "Aplikasi pencatatan transaksi kelola dompet, dan pelaporan arus kas bulanan real-time.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
