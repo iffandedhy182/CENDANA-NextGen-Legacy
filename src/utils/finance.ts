@@ -102,11 +102,113 @@ export function getTodayIsoDate(now: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-export function computeNetWorth(wallets: Wallet[]): NetWorthSummary {
+export const MAX_KASBON_NOMINAL = 1_000_000_000_000;
+
+export function validateSavingsNominal(
+  amount: number,
+  options?: { allowZero?: boolean; label?: string }
+): { valid: boolean; sanitized: number; error?: string } {
+  const label = options?.label || 'Nominal';
+  if (!Number.isFinite(amount)) {
+    return { valid: false, sanitized: 0, error: `${label} tidak valid.` };
+  }
+  const rounded = Math.round(amount);
+  const minAllowed = options?.allowZero ? 0 : 1;
+  if (rounded < minAllowed) {
+    return {
+      valid: false,
+      sanitized: rounded,
+      error: options?.allowZero
+        ? `${label} tidak boleh bernilai negatif.`
+        : `${label} harus lebih dari Rp 0.`,
+    };
+  }
+  if (rounded > MAX_KASBON_NOMINAL) {
+    return {
+      valid: false,
+      sanitized: rounded,
+      error: `${label} melebihi batas maksimal ${formatRupiah(MAX_KASBON_NOMINAL)}.`,
+    };
+  }
+  return { valid: true, sanitized: rounded };
+}
+
+export function isSavingsAllocationTransaction(
+  tx: Pick<Transaction, 'type'>
+): boolean {
+  return tx.type === 'savings_allocate';
+}
+
+export function isSavingsReleaseTransaction(
+  tx: Pick<Transaction, 'type'>
+): boolean {
+  return tx.type === 'savings_release';
+}
+
+export function isSavingsAdjustmentTransaction(
+  tx: Pick<Transaction, 'type'>
+): boolean {
+  return tx.type === 'savings_adjust';
+}
+
+export function getSavingsAdjustmentDirection(
+  tx: Pick<Transaction, 'type' | 'place' | 'title'>
+): 'up' | 'down' {
+  const placeLower = String(tx.place ?? '').trim().toLowerCase();
+  const titleLower = String(tx.title ?? '').trim().toLowerCase();
+  if (
+    placeLower === 'adjust_down' ||
+    placeLower === 'decrease' ||
+    titleLower.includes('(-)')
+  ) {
+    return 'down';
+  }
+  return 'up';
+}
+
+export function isLegacySavingsExpenseTransaction(
+  tx: Pick<Transaction, 'type' | 'categoryId' | 'categoryName'>,
+  savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'id'>> = []
+): boolean {
+  if (tx.type !== 'expense') return false;
+  if (tx.categoryId && savingsGoals.some((g) => g.id === tx.categoryId)) {
+    return true;
+  }
+  const catLower = String(tx.categoryName ?? '').trim().toLowerCase();
+  return (
+    catLower.startsWith('nabungyuk!!') ||
+    catLower.startsWith('tabungan:') ||
+    catLower.startsWith('nabung:') ||
+    catLower.startsWith('nabung ')
+  );
+}
+
+export function isSavingsTransaction(
+  tx: Pick<Transaction, 'type' | 'categoryId' | 'categoryName'>,
+  savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'id'>> = []
+): boolean {
+  return (
+    tx.type === 'savings_allocate' ||
+    tx.type === 'savings_release' ||
+    tx.type === 'savings_adjust' ||
+    isLegacySavingsExpenseTransaction(tx, savingsGoals)
+  );
+}
+
+export function computeNetWorth(
+  wallets: Wallet[],
+  savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'currentAmount'>> = []
+): NetWorthSummary {
   const totalWalletBalance = wallets.reduce((sum, w) => sum + (Number(w.balance) || 0), 0);
+  const allocatedSavings = savingsGoals.reduce(
+    (sum, g) => sum + Math.max(0, Math.round(Number(g.currentAmount) || 0)),
+    0
+  );
   return {
     totalWalletBalance,
     netWorth: totalWalletBalance,
+    allocatedSavings,
+    freeWalletBalance: totalWalletBalance - allocatedSavings,
   };
 }
 
@@ -129,12 +231,14 @@ export function computeBudgetProgress(
   categories: Category[],
   year: number,
   monthIndex: number,
-  periodMode: 'monthly' | 'yearly' | 'all' = 'monthly'
+  periodMode: 'monthly' | 'yearly' | 'all' = 'monthly',
+  savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'id'>> = []
 ): BudgetProgressItem[] {
   const spentById = new Map<string, number>();
   const spentByName = new Map<string, number>();
   for (const tx of transactions) {
     if (tx.type !== 'expense') continue;
+    if (isLegacySavingsExpenseTransaction(tx, savingsGoals)) continue;
     if (periodMode === 'monthly' && !isInMonth(tx.date, year, monthIndex)) continue;
     if (periodMode === 'yearly' && !tx.date.startsWith(`${year}-`)) continue;
     const amt = Number(tx.amount) || 0;
@@ -178,7 +282,8 @@ export function computeMonthlyReport(
   year: number,
   monthIndex: number,
   selectedWalletIds: string[] = [],
-  periodMode: 'monthly' | 'yearly' | 'all' = 'monthly'
+  periodMode: 'monthly' | 'yearly' | 'all' = 'monthly',
+  savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'id'>> = []
 ): MonthlyReportSummary {
   const budgetByName = new Map<string, number>(
     categories.map((c) => [c.name.toLowerCase(), c.monthlyBudget])
@@ -209,6 +314,12 @@ export function computeMonthlyReport(
     const amt = Number(tx.amount) || 0;
     const fee = Number(tx.adminFee) || 0;
     adminFees += fee;
+
+    // Allocated Savings Ledger contract: virtual savings allocations, releases, and
+    // adjustments (plus legacy NabungYuk!! deposits) are NOT consumption expenditures.
+    if (isSavingsTransaction(tx, savingsGoals)) {
+      continue;
+    }
 
     if (tx.type === 'income') {
       regularIncome += amt;
@@ -252,6 +363,9 @@ export function computeMonthlyReport(
     for (const tx of monthTxs) {
       const amt = Number(tx.amount) || 0;
       outflow += Number(tx.adminFee) || 0;
+      if (isSavingsTransaction(tx, savingsGoals)) {
+        continue;
+      }
       if (tx.type === 'income') {
         inflow += amt;
       } else if (tx.type === 'expense') {
@@ -368,6 +482,8 @@ export interface SavingsGoalProgress {
   percent: number;
   remaining: number;
   isCompleted: boolean;
+  isOverdue: boolean;
+  daysRemaining: number | null;
   monthsRemaining: number | null;
   suggestedMonthly: number | null;
 }
@@ -382,13 +498,24 @@ export function computeSavingsGoalProgress(
   const percent = Math.min(100, Math.round((current / target) * 100));
   const isCompleted = current >= target;
 
+  let isOverdue = false;
+  let daysRemaining: number | null = null;
   let monthsRemaining: number | null = null;
   let suggestedMonthly: number | null = null;
 
   if (!isCompleted && goal.targetDate) {
     const tParts = goal.targetDate.split('-').map(Number);
     const nParts = todayIso.split('-').map(Number);
-    if (tParts.length === 3 && nParts.length === 3) {
+    if (
+      tParts.length === 3 &&
+      nParts.length === 3 &&
+      !tParts.some(Number.isNaN) &&
+      !nParts.some(Number.isNaN)
+    ) {
+      const targetUtc = Date.UTC(tParts[0], tParts[1] - 1, tParts[2]);
+      const todayUtc = Date.UTC(nParts[0], nParts[1] - 1, nParts[2]);
+      daysRemaining = Math.round((targetUtc - todayUtc) / 86_400_000);
+      isOverdue = daysRemaining < 0;
       const diffMonths = (tParts[0] - nParts[0]) * 12 + (tParts[1] - nParts[1]);
       monthsRemaining = Math.max(1, diffMonths);
       suggestedMonthly = Math.ceil(remaining / monthsRemaining);
@@ -399,6 +526,8 @@ export function computeSavingsGoalProgress(
     percent,
     remaining,
     isCompleted,
+    isOverdue,
+    daysRemaining,
     monthsRemaining,
     suggestedMonthly,
   };
@@ -411,12 +540,14 @@ export function filterTransactionsForReportCategory(
   year: number,
   monthIndex: number,
   selectedWalletIds: string[] = [],
-  periodMode: 'monthly' | 'yearly' | 'all' = 'monthly'
+  periodMode: 'monthly' | 'yearly' | 'all' = 'monthly',
+  savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'id'>> = []
 ): Transaction[] {
   const targetName = categoryName.trim().toLowerCase();
   return transactions
     .filter((tx) => {
       if (tx.type !== type) return false;
+      if (isSavingsTransaction(tx, savingsGoals)) return false;
       if (!matchesWalletFilter(tx, selectedWalletIds)) return false;
       if (periodMode === 'yearly' && !tx.date.startsWith(`${year}-`)) return false;
       if (periodMode === 'monthly' && !isInMonth(tx.date, year, monthIndex)) return false;
@@ -627,19 +758,23 @@ export interface WalletLedgerStats {
   outflow: number;
   savings: number;
   netFlow: number;
+  virtualAllocated?: number;
 }
 
 export function computeWalletLedgerStats(
   wallet: Pick<Wallet, 'id' | 'balance'>,
   transactions: ReadonlyArray<
-    Pick<Transaction, 'type' | 'amount' | 'adminFee' | 'walletId' | 'toWalletId' | 'categoryId' | 'categoryName'>
+    Pick<
+      Transaction,
+      'type' | 'amount' | 'adminFee' | 'walletId' | 'toWalletId' | 'categoryId' | 'categoryName'
+    >
   >,
   savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'id'>> = []
 ): WalletLedgerStats {
-  const goalIds = new Set(savingsGoals.map((g) => g.id));
   let inflow = 0;
   let outflow = 0;
   let savings = 0;
+  let virtualAllocated = 0;
 
   for (const tx of transactions) {
     const amount = Math.max(0, Math.round(Number(tx.amount) || 0));
@@ -648,17 +783,21 @@ export function computeWalletLedgerStats(
     if (tx.type === 'income' && tx.walletId === wallet.id) {
       inflow += amount;
     } else if (tx.type === 'expense' && tx.walletId === wallet.id) {
-      const catLower = String(tx.categoryName || '').trim().toLowerCase();
-      const isSavingsDeposit =
-        (Boolean(tx.categoryId) && goalIds.has(tx.categoryId)) ||
-        catLower.startsWith('tabungan:') ||
-        catLower.startsWith('nabung');
-      if (isSavingsDeposit) {
+      if (isLegacySavingsExpenseTransaction(tx, savingsGoals)) {
+        // Legacy NabungYuk!! deposits physically deducted wallet.balance prior to IMP-02.11B
         savings += amount;
         outflow += fee;
       } else {
         outflow += amount + fee;
       }
+    } else if (tx.type === 'savings_allocate' && tx.walletId === wallet.id) {
+      // Allocated Savings Ledger: virtual allocation does NOT deduct wallet.balance
+      virtualAllocated += amount;
+      outflow += fee;
+    } else if (tx.type === 'savings_release' && tx.walletId === wallet.id) {
+      // Release returns virtual allocation back to free pool without inflating wallet.balance
+      virtualAllocated -= amount;
+      outflow += fee;
     } else if (tx.type === 'transfer') {
       if (tx.walletId === wallet.id) {
         outflow += amount + fee;
@@ -680,6 +819,7 @@ export function computeWalletLedgerStats(
     outflow,
     savings,
     netFlow,
+    virtualAllocated: Math.max(0, virtualAllocated),
   };
 }
 
@@ -786,7 +926,11 @@ export interface TransactionsPeriodSummary {
 }
 
 export function computeTransactionsPeriodSummary(
-  transactions: ReadonlyArray<Pick<Transaction, 'type' | 'amount' | 'adminFee'>>
+  transactions: ReadonlyArray<
+    Pick<Transaction, 'type' | 'amount' | 'adminFee'> &
+      Partial<Pick<Transaction, 'categoryId' | 'categoryName'>>
+  >,
+  savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'id'>> = []
 ): TransactionsPeriodSummary {
   let totalIncome = 0;
   let totalExpense = 0;
@@ -794,6 +938,19 @@ export function computeTransactionsPeriodSummary(
   for (const tx of transactions) {
     const amount = Math.max(0, Number(tx.amount) || 0);
     const fee = Math.max(0, Number(tx.adminFee) || 0);
+    if (
+      isSavingsTransaction(
+        {
+          type: tx.type,
+          categoryId: tx.categoryId || '',
+          categoryName: tx.categoryName || '',
+        },
+        savingsGoals
+      )
+    ) {
+      totalExpense += fee;
+      continue;
+    }
     if (tx.type === 'income') {
       totalIncome += amount;
     } else if (tx.type === 'expense') {
@@ -835,6 +992,9 @@ export function getTransactionHeaderLabel(
   if (cat) return cat;
   const fallbackTitle = String(tx.title ?? '').trim();
   if (fallbackTitle) return fallbackTitle;
+  if (tx.type === 'savings_allocate') return 'Alokasi Tabungan';
+  if (tx.type === 'savings_release') return 'Penarikan Tabungan';
+  if (tx.type === 'savings_adjust') return 'Penyesuaian Saldo Tabungan';
   return tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran';
 }
 
@@ -853,7 +1013,9 @@ export function getTransactionDetailNote(
     Boolean(rawTitle) &&
     rawTitle.toLowerCase() !== rawCategory.toLowerCase() &&
     !rawTitle.toLowerCase().startsWith('transfer ') &&
-    !rawTitle.toLowerCase().startsWith('nabung:');
+    !rawTitle.toLowerCase().startsWith('nabung:') &&
+    !rawTitle.toLowerCase().startsWith('penyesuaian saldo') &&
+    !rawTitle.toLowerCase().startsWith('pelepasan dana');
 
   if (rawNote) {
     if (
@@ -876,17 +1038,8 @@ export function isSavingsDepositTransaction(
   tx: Pick<Transaction, 'type' | 'categoryId' | 'categoryName'>,
   savingsGoals: ReadonlyArray<Pick<SavingsGoal, 'id'>> = []
 ): boolean {
-  if (tx.type !== 'expense') return false;
-  if (tx.categoryId && savingsGoals.some((g) => g.id === tx.categoryId)) {
-    return true;
-  }
-  const catLower = String(tx.categoryName ?? '').trim().toLowerCase();
-  return (
-    catLower.startsWith('nabungyuk!!') ||
-    catLower.startsWith('tabungan:') ||
-    catLower.startsWith('nabung:') ||
-    catLower.startsWith('nabung ')
-  );
+  if (tx.type === 'savings_allocate') return true;
+  return isLegacySavingsExpenseTransaction(tx, savingsGoals);
 }
 
 export function resolveSavingsGoalTitle(
@@ -908,8 +1061,12 @@ export function resolveSavingsGoalTitle(
   return stripped || 'Tabungan';
 }
 
+export type SavingsHistoryEntryKind = 'deposit' | 'release' | 'adjust_up' | 'adjust_down';
+
 export interface SavingsHistoryEntry {
   tx: Transaction;
+  entryKind: SavingsHistoryEntryKind;
+  signedAmount: number;
   goalTitle: string;
   headline: string;
   detailNote: string;
@@ -925,7 +1082,7 @@ export function getMonthlySavingsHistory(
     .filter(
       (tx) =>
         isInMonth(tx.date, year, monthIndex) &&
-        isSavingsDepositTransaction(tx, savingsGoals)
+        isSavingsTransaction(tx, savingsGoals)
     )
     .sort(
       (a, b) =>
@@ -936,9 +1093,32 @@ export function getMonthlySavingsHistory(
     .map((tx) => {
       const goalTitle = resolveSavingsGoalTitle(tx, savingsGoals);
       const detailNote = getTransactionDetailNote(tx);
-      const headline = detailNote || `Setor ${goalTitle}`;
+      const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+
+      let entryKind: SavingsHistoryEntryKind = 'deposit';
+      let signedAmount = amt;
+      let defaultHeadline = `Setor ${goalTitle}`;
+
+      if (tx.type === 'savings_release') {
+        entryKind = 'release';
+        signedAmount = -amt;
+        defaultHeadline = `Tarik Dana ${goalTitle}`;
+      } else if (tx.type === 'savings_adjust') {
+        const dir = getSavingsAdjustmentDirection(tx);
+        entryKind = dir === 'down' ? 'adjust_down' : 'adjust_up';
+        signedAmount = dir === 'down' ? -amt : amt;
+        defaultHeadline = `Penyesuaian Saldo ${goalTitle}`;
+      } else if (tx.type === 'savings_allocate') {
+        entryKind = 'deposit';
+        signedAmount = amt;
+        defaultHeadline = `Alokasi ${goalTitle}`;
+      }
+
+      const headline = detailNote || defaultHeadline;
       return {
         tx,
+        entryKind,
+        signedAmount,
         goalTitle,
         headline,
         detailNote,

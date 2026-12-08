@@ -3,13 +3,14 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  PiggyBank,
   Plus,
   Search,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
-import type { Transaction, Wallet } from '../types/kasbon';
+import type { SavingsGoal, Transaction, Wallet } from '../types/kasbon';
 import {
   computeTransactionsPeriodSummary,
   formatGroupDateID,
@@ -17,16 +18,25 @@ import {
   formatPaymentChannelLabel,
   formatRupiah,
   formatWalletLabel,
+  getSavingsAdjustmentDirection,
   getTransactionHeaderLabel,
   isDirectTransferExpense,
+  isSavingsTransaction,
 } from '../utils/finance';
 import { FeatureHeroHeader } from './FeatureHeroHeader';
 
-export type TxTypeFilter = 'all' | 'expense' | 'income' | 'direct_transfer' | 'wallet_transfer';
+export type TxTypeFilter =
+  | 'all'
+  | 'expense'
+  | 'income'
+  | 'direct_transfer'
+  | 'wallet_transfer'
+  | 'savings';
 
 interface TransactionsTabProps {
   transactions: Transaction[];
   wallets: Wallet[];
+  savingsGoals?: SavingsGoal[];
   selectedYear: number;
   selectedMonth: number;
   masked: boolean;
@@ -45,6 +55,7 @@ interface TransactionsTabProps {
 export const TransactionsTab: React.FC<TransactionsTabProps> = ({
   transactions,
   wallets,
+  savingsGoals = [],
   selectedYear,
   selectedMonth,
   masked,
@@ -108,10 +119,13 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
         return false;
       }
 
-      if (typeFilter === 'expense' && tx.type !== 'expense') return false;
+      if (typeFilter === 'expense' && (tx.type !== 'expense' || isSavingsTransaction(tx, savingsGoals))) {
+        return false;
+      }
       if (typeFilter === 'income' && tx.type !== 'income') return false;
       if (typeFilter === 'direct_transfer' && !isDirectTransferExpense(tx)) return false;
       if (typeFilter === 'wallet_transfer' && tx.type !== 'transfer') return false;
+      if (typeFilter === 'savings' && !isSavingsTransaction(tx, savingsGoals)) return false;
 
       if (q) {
         const hit =
@@ -125,11 +139,11 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
 
       return true;
     });
-  }, [transactions, selectedYear, selectedMonth, selectedWalletId, typeFilter, search]);
+  }, [transactions, savingsGoals, selectedYear, selectedMonth, selectedWalletId, typeFilter, search]);
 
   const periodSummary = useMemo(
-    () => computeTransactionsPeriodSummary(monthFiltered),
-    [monthFiltered]
+    () => computeTransactionsPeriodSummary(monthFiltered, savingsGoals),
+    [monthFiltered, savingsGoals]
   );
 
   const groupedByDate = useMemo(() => {
@@ -356,6 +370,7 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                 { id: 'all', label: 'Semua Jenis' },
                 { id: 'expense', label: 'Pengeluaran' },
                 { id: 'income', label: 'Pemasukan' },
+                { id: 'savings', label: 'NabungYuk!!' },
                 { id: 'direct_transfer', label: 'Transfer Direct' },
               ] as const
             ).map((chip) => (
@@ -454,6 +469,7 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
           {groupedByDate.map(([dateKey, items]) => {
             const dayNet = items.reduce((sum, tx) => {
               if (tx.type === 'transfer') return sum - (tx.adminFee || 0);
+              if (isSavingsTransaction(tx, savingsGoals)) return sum - (tx.adminFee || 0);
               return sum + (tx.type === 'income' ? tx.amount : -(tx.amount + (tx.adminFee || 0)));
             }, 0);
 
@@ -487,6 +503,11 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                   {items.map((tx) => {
                     const inflow = tx.type === 'income';
                     const isTransfer = tx.type === 'transfer';
+                    const isSavAlloc = tx.type === 'savings_allocate';
+                    const isSavRelease = tx.type === 'savings_release';
+                    const isSavAdjust = tx.type === 'savings_adjust';
+                    const isSavAny = isSavingsTransaction(tx, savingsGoals);
+                    const savAdjDir = isSavAdjust ? getSavingsAdjustmentDirection(tx) : 'up';
                     const isDirect = isDirectTransferExpense(tx);
                     const channelLabel = formatPaymentChannelLabel(tx.needOrWant);
                     const headerLabel = getTransactionHeaderLabel(tx);
@@ -500,6 +521,20 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                       subMetaItems.push({
                         key: 'time',
                         content: <span className="font-mono-num">{tx.time}</span>,
+                      });
+                    }
+                    if (isSavAny) {
+                      subMetaItems.push({
+                        key: 'savings_kind',
+                        content: (
+                          <span className="font-semibold text-[#8C6D1F] dark:text-[#E2BC59]">
+                            {isSavRelease
+                              ? 'Pelepasan Tabungan'
+                              : isSavAdjust
+                                ? 'Penyesuaian Goal'
+                                : 'Alokasi Tabungan (Virtual)'}
+                          </span>
+                        ),
                       });
                     }
                     if (isTransfer && toWalletName) {
@@ -522,12 +557,26 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                         ),
                       });
                     }
-                    if (tx.place) {
+                    if (tx.place && !isSavAdjust) {
                       subMetaItems.push({
                         key: 'place',
                         content: <span>{tx.place}</span>,
                       });
                     }
+
+                    const amountPrefix = isTransfer
+                      ? '⇄ '
+                      : inflow
+                        ? '+'
+                        : isSavRelease
+                          ? '↩ '
+                          : isSavAdjust
+                            ? savAdjDir === 'down'
+                              ? '-'
+                              : '+'
+                            : isSavAny
+                              ? '⇄ '
+                              : '-';
 
                     return (
                       <div
@@ -545,14 +594,18 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                                 className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white ${
                                   isTransfer
                                     ? 'bg-[#5E8B94]'
-                                    : isDirect
-                                      ? 'bg-[#C8AD7F]'
-                                      : inflow
-                                        ? 'bg-[#52835B]'
-                                        : 'bg-[#9D6159]'
+                                    : isSavRelease
+                                      ? 'bg-[#2E6A40]'
+                                      : isSavAny
+                                        ? 'bg-[#102A43]'
+                                        : isDirect
+                                          ? 'bg-[#C8AD7F]'
+                                          : inflow
+                                            ? 'bg-[#52835B]'
+                                            : 'bg-[#9D6159]'
                                 }`}
                               >
-                                {initial}
+                                {isSavAny ? <PiggyBank className="w-4 h-4" /> : initial}
                               </span>
                               {tx.personName && (
                                 <span className="text-[10px] text-[#7A7468] dark:text-[#9A9589] text-center leading-tight break-words max-w-[54px]">
@@ -585,16 +638,20 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                               className={`text-xs sm:text-sm font-extrabold font-num whitespace-nowrap ${
                                 isTransfer
                                   ? 'text-[#5E8B94] dark:text-[#82B6C0]'
-                                  : inflow
+                                  : isSavRelease
                                     ? 'text-[#2E6A40] dark:text-[#7BC48B]'
-                                    : 'text-[#1F1D18] dark:text-[#F3F1EB]'
+                                    : isSavAny
+                                      ? 'text-[#8C6D1F] dark:text-[#E2BC59]'
+                                      : inflow
+                                        ? 'text-[#2E6A40] dark:text-[#7BC48B]'
+                                        : 'text-[#1F1D18] dark:text-[#F3F1EB]'
                               }`}
                             >
-                              {isTransfer ? '⇄ ' : inflow ? '+' : '-'}
+                              {amountPrefix}
                               {formatRupiah(tx.amount, masked)}
                             </p>
                             <p className="text-[11px] font-medium text-[#7A7468] dark:text-[#9A9589]">
-                              {walletName}
+                              {isSavAdjust && !tx.walletId ? 'Penyesuaian Manual' : walletName}
                               {tx.adminFee > 0 && (
                                 <span className="text-[#9D6159] dark:text-[#F09A90] font-num">
                                   {' '}

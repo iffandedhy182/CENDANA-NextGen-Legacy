@@ -288,7 +288,16 @@
         },
         "type": {
           "type": "string",
-          "enum": ["expense", "income", "transfer", "loan_disburse", "loan_repayment"]
+          "enum": [
+            "expense",
+            "income",
+            "transfer",
+            "loan_disburse",
+            "loan_repayment",
+            "savings_allocate",
+            "savings_release",
+            "savings_adjust"
+          ]
         },
         "amount": {
           "type": "number"
@@ -1096,6 +1105,17 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SavingsQuotaSlot": {
+      "title": "SavingsQuotaSlot",
+      "description": "Server-enforced active quota slot lock (slot_1, slot_2) for Free tier NabungYuk!! savings goals.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "goalId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "goalId", "updatedAt"]
     }
   },
   "firestore": {
@@ -1126,6 +1146,10 @@
     "/users/{userId}/savingsGoals/{goalId}": {
       "schema": { "$ref": "#/entities/SavingsGoal" },
       "description": "User-owned NabungYuk!! savings goals with editable descriptions and progress."
+    },
+    "/users/{userId}/savingsSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/SavingsQuotaSlot" },
+      "description": "Server-enforced Free plan active goal quota slots (slot_1 and slot_2)."
     },
     "/users/{userId}/bills/{billId}": {
       "schema": { "$ref": "#/entities/RecurringBill" },

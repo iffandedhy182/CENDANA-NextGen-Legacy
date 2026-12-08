@@ -11,10 +11,17 @@ import {
   X,
 } from 'lucide-react';
 import { FeatureHeroHeader } from './FeatureHeroHeader';
-import type { Category, PaywallFeatureKey, Transaction, WalletColorTheme } from '../types/kasbon';
+import type {
+  Category,
+  PaywallFeatureKey,
+  SavingsGoal,
+  Transaction,
+  WalletColorTheme,
+} from '../types/kasbon';
 import {
   formatMonthYearID,
   formatRupiah,
+  isSavingsTransaction,
   reorderCategoriesByType,
   sortCategoriesByOrder,
 } from '../utils/finance';
@@ -24,6 +31,7 @@ import { ProFeatureBadge, QuotaMeterBar } from './PlanBadge';
 interface BudgetsTabProps {
   categories: Category[];
   transactions: Transaction[];
+  savingsGoals?: SavingsGoal[];
   selectedYear: number;
   selectedMonth: number;
   masked: boolean;
@@ -75,6 +83,7 @@ const THEME_SURFACE: Record<WalletColorTheme, { cardBg: string; iconBg: string }
 export const BudgetsTab: React.FC<BudgetsTabProps> = ({
   categories,
   transactions,
+  savingsGoals = [],
   selectedYear,
   selectedMonth,
   masked,
@@ -323,6 +332,7 @@ export const BudgetsTab: React.FC<BudgetsTabProps> = ({
       const parts = tx.date.split('-').map(Number);
       if (parts[0] !== selectedYear || parts[1] - 1 !== selectedMonth) continue;
       if (tx.type !== budgetType) continue;
+      if (isSavingsTransaction(tx, savingsGoals)) continue;
       if (tx.categoryId) {
         byId.set(tx.categoryId, (byId.get(tx.categoryId) ?? 0) + tx.amount);
       } else {
@@ -331,7 +341,7 @@ export const BudgetsTab: React.FC<BudgetsTabProps> = ({
       }
     }
     return { byId, byName };
-  }, [transactions, selectedYear, selectedMonth, budgetType]);
+  }, [transactions, savingsGoals, selectedYear, selectedMonth, budgetType]);
 
   const getSpentForCategory = (cat: Category) =>
     (monthSpentMaps.byId.get(cat.id) ?? 0) +

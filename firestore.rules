@@ -81,6 +81,36 @@ service cloud.firestore {
         || existsAfter(/databases/$(database)/documents/users/$(userId));
     }
 
+    function isProActiveForQuota(userId) {
+      return isSuperuser() || (
+        exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.plan == 'pro' &&
+        get(/databases/$(database)/documents/users/$(userId)).data.planStatus == 'active'
+      );
+    }
+
+    function isValidSavingsSlot(data, userId) {
+      return data.keys().hasAll(['ownerId', 'goalId', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'goalId', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidOptionalId(data.goalId) &&
+        data.updatedAt is timestamp;
+    }
+
+    function holdsActiveSavingsSlotAfter(userId, goalId) {
+      return (
+        existsAfter(/databases/$(database)/documents/users/$(userId)/savingsSlots/slot_1) &&
+        getAfter(/databases/$(database)/documents/users/$(userId)/savingsSlots/slot_1).data.ownerId == userId &&
+        getAfter(/databases/$(database)/documents/users/$(userId)/savingsSlots/slot_1).data.goalId == goalId
+      ) || (
+        existsAfter(/databases/$(database)/documents/users/$(userId)/savingsSlots/slot_2) &&
+        getAfter(/databases/$(database)/documents/users/$(userId)/savingsSlots/slot_2).data.ownerId == userId &&
+        getAfter(/databases/$(database)/documents/users/$(userId)/savingsSlots/slot_2).data.goalId == goalId
+      );
+    }
+
     // Entity validation blueprints (synchronized with firebase-blueprint.json)
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
@@ -222,7 +252,7 @@ service cloud.firestore {
       isValidId(data.ownerId) &&
       data.ownerId == request.auth.uid &&
       data.ownerId == userId &&
-      data.type in ['expense', 'income', 'transfer', 'loan_disburse', 'loan_repayment'] &&
+      data.type in ['expense', 'income', 'transfer', 'loan_disburse', 'loan_repayment', 'savings_allocate', 'savings_release', 'savings_adjust'] &&
       data.amount is number && data.amount > 0 && data.amount <= 1000000000000 &&
       data.adminFee is number && data.adminFee >= 0 && data.adminFee <= 1000000000 &&
       isValidOptionalId(data.walletId) &&
@@ -860,6 +890,54 @@ service cloud.firestore {
         allow delete: if (isVerifiedOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(categoryId);
       }
 
+      // NabungYuk!! Quota Slot Lock (enforces Free plan max 2 active goals server-side)
+      match /savingsSlots/{slotId} {
+        allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && slotId in ['slot_1', 'slot_2'];
+        allow list: if isOwner(userId) || isSuperuser();
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && slotId in ['slot_1', 'slot_2']
+          && isValidSavingsSlot(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && (
+            incoming().goalId == '' ||
+            (
+              existsAfter(/databases/$(database)/documents/users/$(userId)/savingsGoals/$(incoming().goalId)) &&
+              getAfter(/databases/$(database)/documents/users/$(userId)/savingsGoals/$(incoming().goalId)).data.status == 'active'
+            )
+          );
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && slotId in ['slot_1', 'slot_2']
+          && isValidSavingsSlot(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && (
+            existing().goalId == '' ||
+            existing().goalId == incoming().goalId ||
+            !existsAfter(/databases/$(database)/documents/users/$(userId)/savingsGoals/$(existing().goalId)) ||
+            getAfter(/databases/$(database)/documents/users/$(userId)/savingsGoals/$(existing().goalId)).data.status == 'completed'
+          )
+          && (
+            incoming().goalId == '' ||
+            (
+              existsAfter(/databases/$(database)/documents/users/$(userId)/savingsGoals/$(incoming().goalId)) &&
+              getAfter(/databases/$(database)/documents/users/$(userId)/savingsGoals/$(incoming().goalId)).data.status == 'active'
+            )
+          );
+        allow delete: if isSuperuser() || (
+          isVerifiedOwner(userId)
+          && isValidId(userId)
+          && slotId in ['slot_1', 'slot_2']
+          && (
+            existing().goalId == '' ||
+            !existsAfter(/databases/$(database)/documents/users/$(userId)/savingsGoals/$(existing().goalId)) ||
+            getAfter(/databases/$(database)/documents/users/$(userId)/savingsGoals/$(existing().goalId)).data.status == 'completed'
+          )
+        );
+      }
+
       // NabungYuk!! Savings Goals subcollection
       match /savingsGoals/{goalId} {
         allow get: if (isOwner(userId) || isSuperuser()) && isValidId(userId) && isValidId(goalId);
@@ -870,7 +948,12 @@ service cloud.firestore {
           && isValidSavingsGoal(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && userProfileExists(userId);
+          && userProfileExists(userId)
+          && (
+            incoming().status != 'active' ||
+            isProActiveForQuota(userId) ||
+            holdsActiveSavingsSlotAfter(userId, goalId)
+          );
         allow update: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(goalId)
@@ -878,6 +961,12 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
+          && (
+            incoming().status != 'active' ||
+            existing().status == 'active' ||
+            isProActiveForQuota(userId) ||
+            holdsActiveSavingsSlotAfter(userId, goalId)
+          )
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['currentAmount', 'status', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly([

@@ -6,6 +6,8 @@
 3. **Immutable Ownership & Timestamps**: `ownerId` / `uid` and `createdAt` can never be changed after creation. `createdAt == request.time` on create and `updatedAt == request.time` on both create and update.
 4. **No Shadow Fields / Size Exhaustion**: Every collection enforces exact `hasAll` and `hasOnly` key allowlists, positive/bounded numeric amounts, and strict `.size()` limits on every string field synchronized with `firebase-blueprint.json`.
 5. **Terminal State Locking on Loans**: Once a `Loan` document reaches `status == 'paid'`, subsequent updates are rejected so settled loan history cannot be tampered with.
+6. **Allocated Savings Ledger Contract**: NabungYuk!! uses virtual allocation ledger types (`savings_allocate`, `savings_release`, `savings_adjust`) that allocate/release funds within existing wallets without inflating/deflating actual wallet cash or counting toward consumption expenses.
+7. **Backend Free Plan Savings Quota Enforcement**: `/users/{userId}/savingsSlots/{slot_1|slot_2}` locks active savings goal capacity for non-Pro users directly in `firestore.rules`, rejecting creation or reactivation of a 3rd active goal unless the user has an active `pro` plan or frees an occupied slot.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Yield PERMISSION_DENIED)
 1. **Cross-User Read**: User B attempts `get` on `/users/userA/loans/loan1`.

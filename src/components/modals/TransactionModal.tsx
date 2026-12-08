@@ -31,6 +31,7 @@ import {
   getTransactionDetailNote,
   getWalletCategoryGroup,
   isDirectTransferExpense,
+  validateSavingsNominal,
 } from '../../utils/finance';
 import { BankLogoBadge } from '../BankLogoBadge';
 import { ProFeatureBadge } from '../PlanBadge';
@@ -38,6 +39,7 @@ import { ProFeatureBadge } from '../PlanBadge';
 export const DIRECT_TRANSFER_CATEGORY_ID = '__direct_transfer__';
 export const DIRECT_TRANSFER_CATEGORY_NAME = 'Direct Transfer Ke Bank Lain';
 export const SAVINGS_GOAL_PREFIX = '__goal__:';
+export const ORPHAN_GOAL_PREFIX = '__orphan_goal__:';
 
 const MONTHS_SELECT_ID = [
   { value: 1, label: '01 · Januari' },
@@ -81,7 +83,7 @@ function parseIsoParts(iso: string): { year: number; month: number; day: number 
 }
 
 export interface TransactionFormPayload {
-  type: 'expense' | 'income';
+  type: 'expense' | 'income' | 'savings_allocate';
   amount: number;
   adminFee: number;
   walletId: string;
@@ -227,6 +229,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     return savingsGoals.find((g) => g.id === goalId) ?? null;
   }, [type, categorySelection, savingsGoals]);
 
+  const isOrphanGoalSelection =
+    type === 'expense' && categorySelection.startsWith(ORPHAN_GOAL_PREFIX);
+
   const yearOptions = useMemo(() => {
     const base = todayParts.year;
     const set = new Set<number>([base - 2, base - 1, base, base + 1, base + 2, year]);
@@ -279,8 +284,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         setFeeAmount(existingFee > 0 ? existingFee : 2500);
       } else {
         const matchedGoal = savingsGoals.find((g) => g.id === editingTx.categoryId);
+        const wasGoalTx =
+          editingTx.type === 'savings_allocate' ||
+          (editingTx.categoryName || '').startsWith('NabungYuk!!');
         setCategorySelection(
-          matchedGoal ? `${SAVINGS_GOAL_PREFIX}${matchedGoal.id}` : editingTx.categoryId || ''
+          matchedGoal
+            ? `${SAVINGS_GOAL_PREFIX}${matchedGoal.id}`
+            : wasGoalTx
+              ? `${ORPHAN_GOAL_PREFIX}${editingTx.categoryId || 'deleted'}`
+              : editingTx.categoryId || ''
         );
         setPlace(editingTx.place || '');
         setRecipientName(editingTx.personName || '');
@@ -435,12 +447,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     ? DIRECT_TRANSFER_CATEGORY_NAME
     : selectedSavingsGoal
       ? `NabungYuk!! · ${selectedSavingsGoal.title}`
-      : selectedCategoryObj?.name ||
-        (type === 'income'
-          ? incomeCategories.length === 0
-            ? 'Pemasukan Umum'
-            : 'Pilih Kategori Pemasukan'
-          : 'Pilih Kategori Pengeluaran');
+      : isOrphanGoalSelection
+        ? editingTx?.categoryName || 'NabungYuk!! · Goal Terhapus'
+        : selectedCategoryObj?.name ||
+          (type === 'income'
+            ? incomeCategories.length === 0
+              ? 'Pemasukan Umum'
+              : 'Pilih Kategori Pemasukan'
+            : 'Pilih Kategori Pengeluaran');
 
   const handleQuickCreateCategory = async () => {
     if (!isPro) {
@@ -500,8 +514,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
     if (selectedSavingsGoal) {
       const catLabel = `NabungYuk!! · ${selectedSavingsGoal.title}`.slice(0, 60);
+      const preservedType =
+        editingTx && editingTx.type === 'expense' ? 'expense' : 'savings_allocate';
       return {
-        type: 'expense',
+        type: preservedType,
         amount: parsedAmount,
         adminFee: 0,
         walletId: walletId || wallets[0]?.id || '',
@@ -510,6 +526,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         title: catLabel,
         date: isoDate,
         time: editingTx?.time || '',
+        personName: recipientName.trim() || defaultPersonName,
+        place: '',
+        needOrWant: isCashWallet ? 'none' : needOrWant,
+        note: note.trim(),
+      };
+    }
+
+    if (isOrphanGoalSelection && editingTx) {
+      return {
+        type: editingTx.type === 'savings_allocate' ? 'savings_allocate' : 'expense',
+        amount: parsedAmount,
+        adminFee: 0,
+        walletId: walletId || wallets[0]?.id || '',
+        categoryId: editingTx.categoryId || '',
+        categoryName: editingTx.categoryName || 'NabungYuk!! · Goal Terhapus',
+        title: editingTx.title || editingTx.categoryName || 'NabungYuk!!',
+        date: isoDate,
+        time: editingTx.time || '',
         personName: recipientName.trim() || defaultPersonName,
         place: '',
         needOrWant: isCashWallet ? 'none' : needOrWant,
@@ -551,14 +585,30 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setError('Belum ada wallet tersedia. Silakan buat wallet baru terlebih dahulu.');
       return;
     }
-    if (parsedAmount <= 0) {
-      setError('Nominal transaksi harus lebih dari Rp 0.');
+    const nominalCheck = validateSavingsNominal(parsedAmount, { label: 'Nominal transaksi' });
+    if (!nominalCheck.valid) {
+      setError(nominalCheck.error || 'Nominal transaksi tidak valid.');
       return;
     }
     const payload = buildPayload();
-    if (!editingTx && payload.type === 'expense' && selectedWallet) {
+    if (payload.type === 'savings_allocate' && selectedWallet.balance < payload.amount) {
+      setError(
+        `Saldo wallet "${formatWalletLabel(selectedWallet.name)}" (${formatRupiah(selectedWallet.balance)}) tidak mencukupi untuk alokasi ini.`
+      );
+      return;
+    }
+    if (payload.type === 'expense' && selectedWallet) {
+      const prevSameWalletDelta =
+        editingTx && editingTx.walletId === selectedWallet.id
+          ? editingTx.type === 'income'
+            ? editingTx.amount
+            : editingTx.type === 'expense'
+              ? -(editingTx.amount + (editingTx.adminFee || 0))
+              : 0
+          : 0;
+      const effectiveBefore = selectedWallet.balance - prevSameWalletDelta;
       const nextBalance = Math.round(
-        selectedWallet.balance - (payload.amount + (payload.adminFee || 0))
+        effectiveBefore - (payload.amount + (payload.adminFee || 0))
       );
       if (nextBalance < 0) {
         setError(
@@ -2278,10 +2328,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ) : (
             <>
               {/* Row 3 (2-Col Symmetrical): Sumber Dana & Merchant */}
-              <div className={selectedSavingsGoal ? '' : 'grid grid-cols-2 gap-2.5'}>
+              <div className={selectedSavingsGoal || isOrphanGoalSelection ? '' : 'grid grid-cols-2 gap-2.5'}>
                 {renderWalletDropdown('bg-[#FAF8F4] dark:bg-[#222521]')}
 
-                {!selectedSavingsGoal && (
+                {!selectedSavingsGoal && !isOrphanGoalSelection && (
                   <div className="space-y-1">
                     <label
                       htmlFor="tx-place"
@@ -2301,6 +2351,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {(selectedSavingsGoal || isOrphanGoalSelection) && (
+                <div className="rounded-xl bg-[#EEF4F0] dark:bg-[#1E2E23] border border-[#CFE0D5] dark:border-[#2C4735] px-3 py-2 text-[11px] text-[#1D3B28] dark:text-[#9FD6B0] leading-snug">
+                  <strong>Alokasi Virtual NabungYuk!!</strong> — Dana tetap berada di wallet sumber tanpa mengurangi total aset atau masuk ke pengeluaran konsumtif.
+                </div>
+              )}
 
               {!isCashWallet && (
                 <div className="space-y-1">

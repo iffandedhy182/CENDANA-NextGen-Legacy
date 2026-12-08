@@ -8,13 +8,16 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   BellRing,
+  PiggyBank,
 } from 'lucide-react';
-import type { RecurringBill, Transaction, Wallet } from '../../types/kasbon';
+import type { RecurringBill, SavingsGoal, Transaction, Wallet } from '../../types/kasbon';
 import {
   computeBillCycleStatus,
   formatMonthYearID,
   formatRupiah,
   getPeriodKey,
+  getSavingsAdjustmentDirection,
+  isSavingsTransaction,
 } from '../../utils/finance';
 
 interface CalendarModalProps {
@@ -23,6 +26,7 @@ interface CalendarModalProps {
   transactions: Transaction[];
   bills: RecurringBill[];
   wallets: Wallet[];
+  savingsGoals?: SavingsGoal[];
   selectedYear: number;
   selectedMonth: number; // 1 to 12
   todayIso: string;
@@ -38,6 +42,7 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
   transactions,
   bills,
   wallets,
+  savingsGoals = [],
   selectedYear,
   selectedMonth,
   todayIso,
@@ -83,7 +88,9 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
       const [y, m, d] = tx.date.split('-').map(Number);
       if (y === selectedYear && m === selectedMonth && map.has(d)) {
         const item = map.get(d)!;
-        if (tx.type === 'income') {
+        if (isSavingsTransaction(tx, savingsGoals)) {
+          item.expense += tx.adminFee || 0;
+        } else if (tx.type === 'income') {
           item.income += tx.amount;
         } else {
           item.expense += tx.amount + (tx.adminFee || 0);
@@ -104,7 +111,7 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
     }
 
     return map;
-  }, [transactions, bills, selectedYear, selectedMonth, daysInMonth, todayIso]);
+  }, [transactions, bills, savingsGoals, selectedYear, selectedMonth, daysInMonth, todayIso]);
 
   const selectedDateIso = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-${String(
     selectedDay
@@ -332,6 +339,21 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
               {/* Transactions on this day */}
               {selectedDayInfo.transactions.map((tx) => {
                 const isInc = tx.type === 'income';
+                const isSav = isSavingsTransaction(tx, savingsGoals);
+                const isSavRelease = tx.type === 'savings_release';
+                const isSavAdjust = tx.type === 'savings_adjust';
+                const savAdjDown = isSavAdjust && getSavingsAdjustmentDirection(tx) === 'down';
+                const amountPrefix = isInc
+                  ? '+'
+                  : isSavRelease
+                    ? '↩ '
+                    : isSavAdjust
+                      ? savAdjDown
+                        ? '-'
+                        : '+'
+                      : isSav
+                        ? '⇄ '
+                        : '-';
                 return (
                   <div
                     key={`tx-${tx.id}`}
@@ -342,27 +364,39 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
                         className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                           isInc
                             ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
-                            : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400'
+                            : isSav
+                              ? 'bg-[#FAF2DC] dark:bg-[#2E2716] text-[#8C6D1F] dark:text-[#E2BC59]'
+                              : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400'
                         }`}
                       >
-                        {isInc ? <ArrowDownLeft className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}
+                        {isSav ? (
+                          <PiggyBank className="w-4 h-4" />
+                        ) : isInc ? (
+                          <ArrowDownLeft className="w-4 h-4" />
+                        ) : (
+                          <ArrowUpRight className="w-4 h-4" />
+                        )}
                       </div>
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-[#1F1D18] dark:text-[#F3F1EB] truncate">
                           {tx.title}
                         </p>
                         <p className="text-[10px] text-[#7A7468] dark:text-[#9A9589]">
-                          {tx.categoryName} {tx.place ? `· ${tx.place}` : ''}
+                          {tx.categoryName} {tx.place && !isSavAdjust ? `· ${tx.place}` : ''}
                         </p>
                       </div>
                     </div>
                     <div className="text-right shrink-0">
                       <p
                         className={`text-xs font-extrabold font-num ${
-                          isInc ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                          isInc
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : isSav
+                              ? 'text-[#8C6D1F] dark:text-[#E2BC59]'
+                              : 'text-rose-600 dark:text-rose-400'
                         }`}
                       >
-                        {isInc ? '+' : '-'}
+                        {amountPrefix}
                         {formatRupiah(tx.amount, masked)}
                       </p>
                       {tx.adminFee ? (

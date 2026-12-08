@@ -1,6 +1,12 @@
 export type WalletColorTheme = 'gold' | 'teal' | 'tan' | 'forest' | 'terracotta' | 'slate';
 
-export type TransactionType = 'expense' | 'income' | 'transfer';
+export type TransactionType =
+  | 'expense'
+  | 'income'
+  | 'transfer'
+  | 'savings_allocate'
+  | 'savings_release'
+  | 'savings_adjust';
 export type NeedOrWant = 'need' | 'want' | 'none' | 'qris' | 'virtual_account' | 'transfer_bank';
 export type CategoryType = 'expense' | 'income';
 
@@ -287,6 +293,8 @@ export interface MonthlyReportSummary {
 export interface NetWorthSummary {
   totalWalletBalance: number;
   netWorth: number;
+  allocatedSavings: number;
+  freeWalletBalance: number;
 }
 
 export type ReviewSortMode =

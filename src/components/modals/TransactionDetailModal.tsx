@@ -8,6 +8,8 @@ import {
   FileText,
   MapPin,
   Pencil,
+  PiggyBank,
+  SlidersHorizontal,
   Tag,
   Trash2,
   User,
@@ -20,9 +22,13 @@ import {
   formatPaymentChannelLabel,
   formatRupiah,
   formatWalletLabel,
+  getSavingsAdjustmentDirection,
   getTransactionDetailNote,
   getTransactionHeaderLabel,
   isDirectTransferExpense,
+  isSavingsAdjustmentTransaction,
+  isSavingsAllocationTransaction,
+  isSavingsReleaseTransaction,
 } from '../../utils/finance';
 
 interface TransactionDetailModalProps {
@@ -76,6 +82,10 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
 
   const isTransfer = tx.type === 'transfer';
   const isIncome = tx.type === 'income';
+  const isSavingsAlloc = isSavingsAllocationTransaction(tx);
+  const isSavingsRel = isSavingsReleaseTransaction(tx);
+  const isSavingsAdj = isSavingsAdjustmentTransaction(tx);
+  const adjDirection = isSavingsAdj ? getSavingsAdjustmentDirection(tx) : 'up';
   const isDirect = isDirectTransferExpense(tx);
   const headerLabel = getTransactionHeaderLabel(tx);
   const detailNote = getTransactionDetailNote(tx);
@@ -88,25 +98,43 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
 
   const typeLabel = isTransfer
     ? 'Transfer Antar Akun'
-    : isDirect
-      ? 'Transfer Direct'
-      : isIncome
-        ? 'Pemasukan'
-        : 'Pengeluaran';
+    : isSavingsAlloc
+      ? 'Alokasi NabungYuk!!'
+      : isSavingsRel
+        ? 'Pelepasan Dana Tabungan'
+        : isSavingsAdj
+          ? 'Jurnal Penyesuaian Tabungan'
+          : isDirect
+            ? 'Transfer Direct'
+            : isIncome
+              ? 'Pemasukan'
+              : 'Pengeluaran';
 
   const badgeColors = isTransfer
     ? 'bg-[#5E8B94] text-white'
-    : isDirect
-      ? 'bg-[#C8AD7F] text-white'
-      : isIncome
-        ? 'bg-[#102A43] text-white'
-        : 'bg-[#9D6159] text-white';
+    : isSavingsAlloc
+      ? 'bg-[#102A43] text-white'
+      : isSavingsRel
+        ? 'bg-[#2E6A40] text-white'
+        : isSavingsAdj
+          ? 'bg-[#8C6D1F] text-white'
+          : isDirect
+            ? 'bg-[#C8AD7F] text-white'
+            : isIncome
+              ? 'bg-[#102A43] text-white'
+              : 'bg-[#9D6159] text-white';
 
   const amountColor = isTransfer
     ? 'text-[#3F6F79] dark:text-[#82B6C0]'
-    : isIncome
-      ? 'text-[#102A43] dark:text-[#7BC48B]'
-      : 'text-[#1F1D18] dark:text-[#F3F1EB]';
+    : isSavingsAlloc
+      ? 'text-[#102A43] dark:text-[#82B6C0]'
+      : isSavingsRel
+        ? 'text-[#2E6A40] dark:text-[#7BC48B]'
+        : isSavingsAdj
+          ? 'text-[#8C6D1F] dark:text-[#E2BC59]'
+          : isIncome
+            ? 'text-[#102A43] dark:text-[#7BC48B]'
+            : 'text-[#1F1D18] dark:text-[#F3F1EB]';
 
   const totalDebit = tx.amount + (tx.adminFee || 0);
 
@@ -131,6 +159,10 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
             >
               {isTransfer ? (
                 <ArrowLeftRight className="w-5 h-5" />
+              ) : isSavingsAlloc || isSavingsRel ? (
+                <PiggyBank className="w-5 h-5" />
+              ) : isSavingsAdj ? (
+                <SlidersHorizontal className="w-5 h-5" />
               ) : isIncome ? (
                 <ArrowDownLeft className="w-5 h-5" />
               ) : (
@@ -174,12 +206,33 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
           {/* Amount summary card */}
           <div className="rounded-2xl bg-[#FAF8F4] dark:bg-[#212420] border border-[#EFECE4] dark:border-[#2E322C] p-4 text-center space-y-1">
             <p className="text-[11px] font-semibold text-[#7A7468] dark:text-[#9A9589]">
-              Nominal Transaksi
+              {isSavingsAlloc
+                ? 'Nominal Alokasi Virtual'
+                : isSavingsRel
+                  ? 'Nominal Pelepasan Dana'
+                  : isSavingsAdj
+                    ? 'Nominal Penyesuaian Saldo'
+                    : 'Nominal Transaksi'}
             </p>
             <p className={`text-2xl sm:text-3xl font-extrabold font-num tabular-nums ${amountColor}`}>
-              {isTransfer ? '⇄ ' : isIncome ? '+' : '-'}
+              {isTransfer || isSavingsRel
+                ? '⇄ '
+                : isSavingsAlloc
+                  ? '+ '
+                  : isSavingsAdj
+                    ? adjDirection === 'down'
+                      ? '-'
+                      : '+'
+                    : isIncome
+                      ? '+'
+                      : '-'}
               {formatRupiah(tx.amount, masked)}
             </p>
+            {(isSavingsAlloc || isSavingsRel || isSavingsAdj) && (
+              <p className="text-[11px] font-semibold text-[#5E594F] dark:text-[#B5B0A4]">
+                Catatan alokasi virtual — tidak mengurangi total aset aktual
+              </p>
+            )}
             {tx.adminFee > 0 && (
               <p className="text-xs font-semibold font-num text-[#9A3A31] dark:text-[#F09A90]">
                 + Biaya Admin {formatRupiah(tx.adminFee, masked)} · Total {formatRupiah(totalDebit, masked)}
@@ -358,7 +411,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
             >
               Tutup
             </button>
-            {onEdit && !isTransfer && (
+            {onEdit && !isTransfer && !isSavingsRel && !isSavingsAdj && (
               <button
                 type="button"
                 onClick={() => onEdit(tx)}

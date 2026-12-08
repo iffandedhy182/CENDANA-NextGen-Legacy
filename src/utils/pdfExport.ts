@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import type { Category, MonthlyReportSummary, Transaction, Wallet } from '../types/kasbon';
+import type { Category, MonthlyReportSummary, SavingsGoal, Transaction, Wallet } from '../types/kasbon';
 import {
   computeMonthlyReport,
   formatMonthYearID,
@@ -7,6 +7,7 @@ import {
   formatRupiah,
   formatShortDateID,
   formatWalletLabel,
+  getSavingsAdjustmentDirection,
   getWalletCategoryGroup,
   getWalletGroupLabel,
 } from './finance';
@@ -32,6 +33,7 @@ export type FinancialPdfScope = 'current_month' | 'all_time' | 'selected_period'
 export interface ExportReportPdfOptions {
   report?: MonthlyReportSummary;
   categories?: Category[];
+  savingsGoals?: SavingsGoal[];
   transactions: Transaction[];
   wallets: Wallet[];
   selectedWalletIds: string[];
@@ -92,6 +94,7 @@ function matchesWalletIds(tx: Transaction, selectedWalletIds: string[]): boolean
 export function resolveScopedFinancialPdfData({
   report,
   categories = [],
+  savingsGoals = [],
   transactions,
   selectedWalletIds,
   periodMode,
@@ -120,7 +123,8 @@ export function resolveScopedFinancialPdfData({
       nowYear,
       nowMonth,
       selectedWalletIds,
-      'monthly'
+      'monthly',
+      savingsGoals
     );
 
     return {
@@ -144,7 +148,8 @@ export function resolveScopedFinancialPdfData({
       nowYear,
       nowMonth,
       selectedWalletIds,
-      'all'
+      'all',
+      savingsGoals
     );
 
     const oldestDate =
@@ -186,7 +191,8 @@ export function resolveScopedFinancialPdfData({
       selectedYear,
       selectedMonth,
       selectedWalletIds,
-      periodMode
+      periodMode,
+      savingsGoals
     );
 
   const periodLabel =
@@ -745,13 +751,29 @@ export function buildFinancialReportPdfDoc(options: ExportReportPdfOptions): {
       // Amount column
       const isIncome = tx.type === 'income';
       const isTransfer = tx.type === 'transfer';
-      const sign = isIncome ? '+' : isTransfer ? '' : '-';
+      const isSavingsLedger =
+        tx.type === 'savings_allocate' ||
+        tx.type === 'savings_release' ||
+        tx.type === 'savings_adjust';
+      const sign = isIncome
+        ? '+'
+        : isTransfer
+          ? ''
+          : tx.type === 'savings_allocate'
+            ? '[Alokasi] '
+            : tx.type === 'savings_release'
+              ? '[Tarik] '
+              : tx.type === 'savings_adjust'
+                ? getSavingsAdjustmentDirection(tx) === 'down'
+                  ? '-'
+                  : '+'
+                : '-';
       const amountText = sanitizePdfText(`${sign}${formatRupiah(tx.amount, masked)}`);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.4);
       if (isIncome) {
         doc.setTextColor(16, 105, 58);
-      } else if (isTransfer) {
+      } else if (isTransfer || isSavingsLedger) {
         doc.setTextColor(58, 92, 145);
       } else {
         doc.setTextColor(154, 48, 39);

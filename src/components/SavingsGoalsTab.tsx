@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowDownLeft,
   Calendar,
   CheckCircle2,
   ChevronLeft,
@@ -8,11 +10,13 @@ import {
   Pencil,
   PiggyBank,
   Plus,
+  SlidersHorizontal,
   Target,
   Trash2,
   X,
 } from 'lucide-react';
 import type {
+  NetWorthSummary,
   PaywallFeatureKey,
   SavingsGoal,
   Transaction,
@@ -28,6 +32,8 @@ import {
   formatUppercaseShortDateID,
   formatWalletLabel,
   getMonthlySavingsHistory,
+  isSavingsTransaction,
+  validateSavingsNominal,
 } from '../utils/finance';
 import { FREE_PLAN_LIMITS } from '../utils/subscription';
 import { FeatureHeroHeader } from './FeatureHeroHeader';
@@ -46,6 +52,7 @@ interface SavingsGoalsTabProps {
   goals: SavingsGoal[];
   transactions?: Transaction[];
   wallets?: Wallet[];
+  netWorth?: NetWorthSummary;
   selectedYear?: number;
   selectedMonth?: number;
   todayIso: string;
@@ -56,7 +63,14 @@ interface SavingsGoalsTabProps {
   onOpenUpgrade?: (feature: PaywallFeatureKey) => void;
   onAddGoal: (payload: SavingsGoalFormPayload) => Promise<void>;
   onUpdateGoal: (goalId: string, payload: SavingsGoalFormPayload) => Promise<void>;
-  onDeleteGoal: (goal: SavingsGoal) => Promise<void>;
+  onReleaseGoal?: (
+    goal: SavingsGoal,
+    payload: { walletId: string; amount: number; date: string; note: string }
+  ) => Promise<void>;
+  onDeleteGoal: (
+    goal: SavingsGoal,
+    options?: { releaseAndDetach?: boolean }
+  ) => Promise<void>;
   onContributeGoal: (goal: SavingsGoal) => void;
   onEditTransaction?: (tx: Transaction) => void;
   onDeleteTransaction?: (tx: Transaction) => Promise<void>;
@@ -155,6 +169,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   goals,
   transactions = [],
   wallets = [],
+  netWorth,
   selectedYear,
   selectedMonth,
   todayIso,
@@ -165,6 +180,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   onOpenUpgrade,
   onAddGoal,
   onUpdateGoal,
+  onReleaseGoal,
   onDeleteGoal,
   onContributeGoal,
   onEditTransaction,
@@ -173,9 +189,20 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingGoalId, setDeletingGoalId] = useState<string | null>(null);
+  const [goalDeleteError, setGoalDeleteError] = useState<string | null>(null);
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
   const [txDeleteError, setTxDeleteError] = useState<string | null>(null);
+
+  // Release / withdraw allocated funds modal state
+  const [releaseGoal, setReleaseGoal] = useState<SavingsGoal | null>(null);
+  const [releaseAmountInput, setReleaseAmountInput] = useState('');
+  const [releaseWalletId, setReleaseWalletId] = useState('');
+  const [releaseDate, setReleaseDate] = useState(todayIso);
+  const [releaseNote, setReleaseNote] = useState('');
+  const [releaseError, setReleaseError] = useState<string | null>(null);
+  const [releasing, setReleasing] = useState(false);
 
   const fallbackDateParts = useMemo(() => {
     const parts = todayIso.split('-').map(Number);
@@ -199,9 +226,20 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   );
 
   const monthlySavingsTotal = useMemo(
-    () => monthlySavingsHistory.reduce((sum, item) => sum + (Number(item.tx.amount) || 0), 0),
+    () =>
+      monthlySavingsHistory.reduce((sum, item) => sum + (Number(item.signedAmount) || 0), 0),
     [monthlySavingsHistory]
   );
+
+  const linkedTxCountByGoal = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const tx of transactions) {
+      if (isSavingsTransaction(tx, goals) && tx.categoryId) {
+        counts.set(tx.categoryId, (counts.get(tx.categoryId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [transactions, goals]);
 
   const groupedSavingsHistory = useMemo(() => {
     const groups: Array<{ date: string; items: typeof monthlySavingsHistory }> = [];
@@ -227,12 +265,22 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   const [saving, setSaving] = useState(false);
 
   const summary = useMemo(() => {
-    const totalSaved = goals.reduce((sum, g) => sum + (Number(g.currentAmount) || 0), 0);
-    const totalTarget = goals.reduce((sum, g) => sum + (Number(g.targetAmount) || 0), 0);
+    const totalSaved = goals.reduce(
+      (sum, g) => sum + Math.max(0, Number(g.currentAmount) || 0),
+      0
+    );
+    const totalTarget = goals.reduce(
+      (sum, g) => sum + Math.max(0, Number(g.targetAmount) || 0),
+      0
+    );
     const completedCount = goals.filter(
       (g) => (Number(g.currentAmount) || 0) >= (Number(g.targetAmount) || 1)
     ).length;
-    const activeCount = goals.length - completedCount;
+    const activeCount = goals.filter(
+      (g) =>
+        g.status === 'active' ||
+        (Number(g.currentAmount) || 0) < (Number(g.targetAmount) || 1)
+    ).length;
     const overallPct =
       totalTarget > 0 ? Math.min(100, Math.round((totalSaved / totalTarget) * 100)) : 0;
     return { totalSaved, totalTarget, completedCount, activeCount, overallPct };
@@ -268,6 +316,50 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
     setModalOpen(true);
   };
 
+  const openReleaseModal = (goal: SavingsGoal) => {
+    setReleaseGoal(goal);
+    setReleaseAmountInput(String(Math.max(0, Math.round(goal.currentAmount || 0))));
+    setReleaseWalletId(wallets[0]?.id || '');
+    setReleaseDate(todayIso);
+    setReleaseNote('');
+    setReleaseError(null);
+  };
+
+  const handleConfirmRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!releaseGoal || !onReleaseGoal) return;
+    setReleaseError(null);
+    const parsedAmt = Number(releaseAmountInput.replace(/[^\d]/g, '')) || 0;
+    const check = validateSavingsNominal(parsedAmt, { label: 'Nominal penarikan' });
+    if (!check.valid) {
+      setReleaseError(check.error || 'Nominal penarikan tidak valid.');
+      return;
+    }
+    const maxAvail = Math.max(0, Math.round(Number(releaseGoal.currentAmount) || 0));
+    if (check.sanitized > maxAvail) {
+      setReleaseError(
+        `Nominal melebihi saldo alokasi tersedia (${formatRupiah(maxAvail)}).`
+      );
+      return;
+    }
+    setReleasing(true);
+    try {
+      await onReleaseGoal(releaseGoal, {
+        walletId: releaseWalletId || wallets[0]?.id || '',
+        amount: check.sanitized,
+        date: releaseDate || todayIso,
+        note: releaseNote.trim(),
+      });
+      setReleaseGoal(null);
+    } catch (err) {
+      setReleaseError(
+        err instanceof Error ? err.message : 'Gagal melepas alokasi tabungan.'
+      );
+    } finally {
+      setReleasing(false);
+    }
+  };
+
   const applyTemplate = (tpl: (typeof GOAL_TEMPLATES)[number]) => {
     setTitle(tpl.title);
     setDescription(tpl.description);
@@ -286,8 +378,22 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
       setFormError('Nama tujuan tabungan wajib diisi.');
       return;
     }
-    if (targetAmt <= 0) {
-      setFormError('Target nominal tabungan harus lebih dari Rp 0.');
+    const targetCheck = validateSavingsNominal(targetAmt, { label: 'Target nominal' });
+    if (!targetCheck.valid) {
+      setFormError(targetCheck.error || 'Target nominal tidak valid.');
+      return;
+    }
+    const currentCheck = validateSavingsNominal(currentAmt, {
+      allowZero: true,
+      label: 'Saldo terkumpul',
+    });
+    if (!currentCheck.valid) {
+      setFormError(currentCheck.error || 'Saldo terkumpul tidak valid.');
+      return;
+    }
+    const cleanTargetDate = targetDate.trim();
+    if (cleanTargetDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanTargetDate)) {
+      setFormError('Format tanggal target harus YYYY-MM-DD.');
       return;
     }
 
@@ -296,9 +402,9 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
       const payload: SavingsGoalFormPayload = {
         title: cleanTitle.slice(0, 80),
         description: description.trim().slice(0, 300),
-        targetAmount: targetAmt,
-        currentAmount: currentAmt,
-        targetDate: targetDate.trim(),
+        targetAmount: targetCheck.sanitized,
+        currentAmount: currentCheck.sanitized,
+        targetDate: cleanTargetDate,
         colorTheme,
       };
       if (editingGoal) {
@@ -330,31 +436,39 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
             {isGoalLimitReached && <ProFeatureBadge locked label="PRO" />}
           </button>
         }
-        eyebrow="PORTOFOLIO & TARGET TABUNGAN"
+        eyebrow="ALLOCATED SAVINGS LEDGER"
         title="NabungYuk!!"
-        subtitle="Rancang goals tabungan apapun dan catat setorannya langsung ke transaksi"
+        subtitle="Alokasi tabungan virtual di dalam wallet — total aset Anda tidak dikurangi"
         badgeText={`${summary.overallPct}% Tercapai`}
         badgeTone="positive"
         heroAriaLabel="Ringkasan NabungYuk!!"
         stats={[
           {
-            label: 'Total Tabungan Terkumpul',
+            label: 'Dana Teralokasi',
             value: formatRupiah(summary.totalSaved, masked),
           },
           {
             label: 'Total Target Goal',
             value: formatRupiah(summary.totalTarget, masked),
           },
-          {
-            label: 'Status Goal',
-            value: `${summary.completedCount}/${goals.length} Tercapai`,
-            valueTone: 'gold',
-          },
+          netWorth
+            ? {
+                label: 'Saldo Bebas Kas',
+                value: formatRupiah(netWorth.freeWalletBalance, masked),
+                valueTone: netWorth.freeWalletBalance >= 0 ? 'gold' : 'negative',
+              }
+            : {
+                label: 'Status Goal',
+                value: `${summary.completedCount}/${goals.length} Tercapai`,
+                valueTone: 'gold',
+              },
         ]}
       >
         <div className="space-y-1.5 bg-white/10 rounded-2xl p-3 sm:p-3.5">
           <div className="flex items-center justify-between text-xs font-semibold">
-            <span className="text-white/85">Progres Keseluruhan</span>
+            <span className="text-white/85">
+              Progres Keseluruhan ({summary.completedCount}/{goals.length} Tercapai)
+            </span>
             <span className="font-extrabold font-num text-[#E8D59B]">{summary.overallPct}%</span>
           </div>
           <div className="h-2 rounded-full bg-white/15 overflow-hidden">
@@ -447,9 +561,10 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          setConfirmDeleteId(isDeleting ? null : goal.id)
-                        }
+                        onClick={() => {
+                          setGoalDeleteError(null);
+                          setConfirmDeleteId(isDeleting ? null : goal.id);
+                        }}
                         aria-label={`Hapus goal ${goal.title}`}
                         className="w-9 h-9 rounded-xl bg-[#FAF2F1] dark:bg-[#2E1E1D] hover:bg-[#F2DFDC] dark:hover:bg-[#3D2725] text-[#8B4F47] dark:text-[#F09A90] flex items-center justify-center cursor-pointer"
                       >
@@ -458,29 +573,59 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                     </div>
                   </div>
 
-                  {/* Inline delete confirmation */}
+                  {/* Inline delete confirmation with Allocated Balance Protection */}
                   {isDeleting && (
-                    <div className="p-3 rounded-2xl bg-[#F6E9E7] dark:bg-[#33201E] border border-[#E8CEC9] dark:border-[#52312E] flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-[#8B4F47] dark:text-[#F2B5AD]">
-                        Hapus goal ini?
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="p-3 rounded-2xl bg-[#F6E9E7] dark:bg-[#33201E] border border-[#E8CEC9] dark:border-[#52312E] space-y-2 text-xs">
+                      {goalDeleteError && (
+                        <p className="font-bold text-[#9A3A31] dark:text-[#F5B0A8]">
+                          {goalDeleteError}
+                        </p>
+                      )}
+                      <p className="font-semibold text-[#8B4F47] dark:text-[#F2B5AD] leading-snug">
+                        {goal.currentAmount > 0
+                          ? `Goal ini masih menyimpan alokasi ${formatRupiah(goal.currentAmount, masked)}. Hapus goal akan otomatis melepas saldo ke dana bebas & mencatat riwayat pelepasan.`
+                          : (linkedTxCountByGoal.get(goal.id) ?? 0) > 0
+                            ? `Hapus goal ini? (${linkedTxCountByGoal.get(goal.id)} riwayat transaksi lama tetap tersimpan aman).`
+                            : 'Hapus goal ini?'}
+                      </p>
+                      <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#232622] text-[#5E594F] dark:text-[#C8C3B8] font-semibold cursor-pointer"
+                          disabled={deletingGoalId === goal.id}
+                          onClick={() => {
+                            setGoalDeleteError(null);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#232622] text-[#5E594F] dark:text-[#C8C3B8] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           Batal
                         </button>
                         <button
                           type="button"
+                          disabled={deletingGoalId === goal.id}
                           onClick={async () => {
-                            await onDeleteGoal(goal);
-                            setConfirmDeleteId(null);
+                            setGoalDeleteError(null);
+                            setDeletingGoalId(goal.id);
+                            try {
+                              await onDeleteGoal(goal, {
+                                releaseAndDetach: goal.currentAmount > 0,
+                              });
+                              setConfirmDeleteId(null);
+                            } catch (err) {
+                              setGoalDeleteError(
+                                err instanceof Error ? err.message : 'Gagal menghapus goal.'
+                              );
+                            } finally {
+                              setDeletingGoalId(null);
+                            }
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#8B4F47] text-white font-bold cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#8B4F47] text-white font-bold cursor-pointer disabled:opacity-50"
                         >
-                          Ya, Hapus
+                          {deletingGoalId === goal.id
+                            ? 'Memproses...'
+                            : goal.currentAmount > 0
+                              ? 'Lepas Saldo & Hapus'
+                              : 'Ya, Hapus'}
                         </button>
                       </div>
                     </div>
@@ -518,7 +663,9 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                         className={`font-extrabold whitespace-nowrap shrink-0 ${
                           prog.isCompleted
                             ? 'text-[#2E6A40] dark:text-[#7BC48B]'
-                            : 'text-[#8C6D1F] dark:text-[#E2BC59]'
+                            : prog.isOverdue
+                              ? 'text-[#C94A38] dark:text-[#F09A90]'
+                              : 'text-[#8C6D1F] dark:text-[#E2BC59]'
                         }`}
                       >
                         {prog.isCompleted ? 'Tercapai 100%' : `${prog.percent}%`}
@@ -531,12 +678,24 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                           Kurang {formatRupiah(prog.remaining, masked)}
                         </span>
                         {goal.targetDate && (
-                          <span className="inline-flex items-center gap-1 font-num whitespace-nowrap">
-                            <Calendar className="w-3 h-3" />
+                          <span
+                            className={`inline-flex items-center gap-1 font-num whitespace-nowrap ${
+                              prog.isOverdue
+                                ? 'text-[#C94A38] dark:text-[#F09A90] font-bold'
+                                : ''
+                            }`}
+                          >
+                            {prog.isOverdue ? (
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <Calendar className="w-3 h-3 shrink-0" />
+                            )}
                             {formatShortDateID(goal.targetDate)}
-                            {prog.suggestedMonthly
-                              ? ` · ~${formatRupiah(prog.suggestedMonthly, masked)}/bln`
-                              : ''}
+                            {prog.isOverdue
+                              ? ` · Lewat ${Math.abs(prog.daysRemaining ?? 0)} hr`
+                              : prog.suggestedMonthly
+                                ? ` · ~${formatRupiah(prog.suggestedMonthly, masked)}/bln`
+                                : ''}
                           </span>
                         )}
                       </div>
@@ -544,15 +703,35 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                   </div>
                 </div>
 
-                {/* Action Button: Nabung Sekarang -> opens TransactionModal with this goal pre-selected */}
-                <button
-                  type="button"
-                  onClick={() => onContributeGoal(goal)}
-                  className="w-full h-11 rounded-2xl bg-[#102A43] dark:bg-[#C8AD7F] hover:bg-[#223F28] dark:hover:bg-[#B28922] active:scale-[0.99] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+                {/* Action Buttons: Alokasi Nabung & Tarik/Lepas Dana */}
+                <div
+                  className={
+                    onReleaseGoal && goal.currentAmount > 0
+                      ? 'grid grid-cols-2 gap-2'
+                      : ''
+                  }
                 >
-                  <PiggyBank className="w-4 h-4" />
-                  <span>{prog.isCompleted ? 'Tambah Tabungan Lagi' : 'Nabung ke Goal Ini'}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onContributeGoal(goal)}
+                    className="w-full h-11 rounded-2xl bg-[#102A43] dark:bg-[#C8AD7F] hover:bg-[#223F28] dark:hover:bg-[#B28922] active:scale-[0.99] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer px-2"
+                  >
+                    <PiggyBank className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {prog.isCompleted ? 'Tambah Lagi' : 'NabungYuk!!'}
+                    </span>
+                  </button>
+                  {onReleaseGoal && goal.currentAmount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openReleaseModal(goal)}
+                      className="w-full h-11 rounded-2xl bg-[#F4F1EA] dark:bg-[#252823] hover:bg-[#EAE5D9] dark:hover:bg-[#30342E] border border-[#E4DFD3] dark:border-[#343832] text-[#1F1D18] dark:text-[#F3F1EB] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer px-2"
+                    >
+                      <ArrowDownLeft className="w-4 h-4 shrink-0 text-[#2E6A40] dark:text-[#7BC48B]" />
+                      <span className="truncate">Tarik / Lepas</span>
+                    </button>
+                  )}
+                </div>
               </article>
             );
           })}
@@ -572,8 +751,8 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
               </h2>
               <p className="text-[11px] text-[#7A7468] dark:text-[#9A9589] font-num">
                 {monthlySavingsHistory.length > 0
-                  ? `${monthlySavingsHistory.length} setoran · Total ${formatRupiah(monthlySavingsTotal, masked)}`
-                  : `Belum ada setoran di ${formatMonthYearID(activeYear, activeMonth)}`}
+                  ? `${monthlySavingsHistory.length} aktivitas · Net ${monthlySavingsTotal >= 0 ? '+' : ''}${formatRupiah(monthlySavingsTotal, masked)}`
+                  : `Belum ada aktivitas di ${formatMonthYearID(activeYear, activeMonth)}`}
               </p>
             </div>
           </div>
@@ -641,7 +820,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {group.items.map((entry) => {
-                    const { tx, goalTitle, headline, detailNote } = entry;
+                    const { tx, entryKind, goalTitle, headline, detailNote } = entry;
                     const matchedWallet = walletMap.get(tx.walletId);
                     const walletLabel = matchedWallet
                       ? formatWalletLabel(matchedWallet.name)
@@ -652,6 +831,18 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                       : walletLabel;
                     const isConfirmingDelete = confirmDeleteTxId === tx.id;
                     const isBusyDeleting = deletingTxId === tx.id;
+                    const isReleaseEntry = entryKind === 'release';
+                    const isAdjustEntry = entryKind === 'adjust_up' || entryKind === 'adjust_down';
+                    const isSystemJournal = isReleaseEntry || isAdjustEntry;
+                    const kindLabel = isReleaseEntry
+                      ? 'Pelepasan Dana'
+                      : entryKind === 'adjust_up'
+                        ? 'Penyesuaian (+)'
+                        : entryKind === 'adjust_down'
+                          ? 'Penyesuaian (-)'
+                          : tx.type === 'savings_allocate'
+                            ? 'Alokasi Virtual'
+                            : 'Setoran';
 
                     return (
                       <article
@@ -662,8 +853,22 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                         {/* Top Header Row: Target badge + Title + Goal pill + Amount */}
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-start gap-3 min-w-0">
-                            <div className="w-10 h-10 rounded-2xl bg-[#EEF4F0] dark:bg-[#1F3126] text-[#102A43] dark:text-[#8BE0A2] flex items-center justify-center shrink-0 mt-0.5">
-                              <Target className="w-5 h-5" />
+                            <div
+                              className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 mt-0.5 ${
+                                isReleaseEntry
+                                  ? 'bg-[#EAF5ED] dark:bg-[#1E3324] text-[#2E6A40] dark:text-[#7BC48B]'
+                                  : isAdjustEntry
+                                    ? 'bg-[#FAF3DF] dark:bg-[#2F2715] text-[#8C6D1F] dark:text-[#E2BC59]'
+                                    : 'bg-[#EEF4F0] dark:bg-[#1F3126] text-[#102A43] dark:text-[#8BE0A2]'
+                              }`}
+                            >
+                              {isReleaseEntry ? (
+                                <ArrowDownLeft className="w-5 h-5" />
+                              ) : isAdjustEntry ? (
+                                <SlidersHorizontal className="w-5 h-5" />
+                              ) : (
+                                <Target className="w-5 h-5" />
+                              )}
                             </div>
                             <div className="min-w-0 space-y-1">
                               <h3 className="text-sm font-extrabold text-[#1F1D18] dark:text-[#F3F1EB] leading-snug truncate">
@@ -676,8 +881,21 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                             </div>
                           </div>
 
-                          <p className="text-sm sm:text-base font-extrabold font-num tabular-nums text-[#C94A38] dark:text-[#F08A7E] whitespace-nowrap shrink-0 pt-0.5">
-                            - {formatRupiah(tx.amount, masked)}
+                          <p
+                            className={`text-sm sm:text-base font-extrabold font-num tabular-nums whitespace-nowrap shrink-0 pt-0.5 ${
+                              isReleaseEntry
+                                ? 'text-[#2E6A40] dark:text-[#7BC48B]'
+                                : isAdjustEntry
+                                  ? 'text-[#8C6D1F] dark:text-[#E2BC59]'
+                                  : 'text-[#102A43] dark:text-[#82B6C0]'
+                            }`}
+                          >
+                            {isReleaseEntry
+                              ? '⇄ '
+                              : entryKind === 'adjust_down'
+                                ? '- '
+                                : '+ '}
+                            {formatRupiah(tx.amount, masked)}
                           </p>
                         </div>
 
@@ -696,7 +914,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                               Jenis
                             </span>
                             <span className="font-bold text-[#1F1D18] dark:text-[#F3F1EB] text-right">
-                              Setoran
+                              {kindLabel}
                             </span>
                           </div>
                           <div className="flex items-baseline justify-between gap-3">
@@ -704,7 +922,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                               Bank / Metode
                             </span>
                             <span className="font-bold text-[#1F1D18] dark:text-[#F3F1EB] text-right truncate">
-                              {methodDisplay}
+                              {isAdjustEntry ? 'Penyesuaian Sistem' : methodDisplay}
                             </span>
                           </div>
                           <div className="flex items-baseline justify-between gap-3">
@@ -717,11 +935,11 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                           </div>
                         </div>
 
-                        {/* Inline Delete Confirmation or 2-Button Action Row */}
+                        {/* Inline Delete Confirmation or Action Row */}
                         {isConfirmingDelete ? (
                           <div className="p-2.5 rounded-2xl bg-[#F6E9E7] dark:bg-[#33201E] border border-[#E8CEC9] dark:border-[#52312E] flex items-center justify-between gap-2 text-xs">
                             <span className="font-semibold text-[#8B4F47] dark:text-[#F2B5AD] leading-snug">
-                              Hapus setoran ini? Saldo wallet &amp; goal akan dikembalikan.
+                              Hapus catatan ini? Saldo goal akan disesuaikan kembali.
                             </span>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
@@ -760,12 +978,18 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                           </div>
                         ) : (
                           (onEditTransaction || onDeleteTransaction) && (
-                            <div className="grid grid-cols-2 gap-2 pt-0.5">
-                              {onEditTransaction && (
+                            <div
+                              className={
+                                onEditTransaction && !isSystemJournal && onDeleteTransaction
+                                  ? 'grid grid-cols-2 gap-2 pt-0.5'
+                                  : 'pt-0.5'
+                              }
+                            >
+                              {onEditTransaction && !isSystemJournal && (
                                 <button
                                   type="button"
                                   onClick={() => onEditTransaction(tx)}
-                                  className="h-9 rounded-xl bg-[#EEF4F0] dark:bg-[#1F2E24] hover:bg-[#E1ECE5] dark:hover:bg-[#273B2E] text-[#102A43] dark:text-[#9AD0B0] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  className="w-full h-9 rounded-xl bg-[#EEF4F0] dark:bg-[#1F2E24] hover:bg-[#E1ECE5] dark:hover:bg-[#273B2E] text-[#102A43] dark:text-[#9AD0B0] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                   <span>Edit</span>
@@ -778,7 +1002,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                                     setTxDeleteError(null);
                                     setConfirmDeleteTxId(tx.id);
                                   }}
-                                  className="h-9 rounded-xl bg-[#FAF0EE] dark:bg-[#2E1E1D] hover:bg-[#F3DFDC] dark:hover:bg-[#3C2624] text-[#C94A38] dark:text-[#F09A90] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  className="w-full h-9 rounded-xl bg-[#FAF0EE] dark:bg-[#2E1E1D] hover:bg-[#F3DFDC] dark:hover:bg-[#3C2624] text-[#C94A38] dark:text-[#F09A90] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>Hapus Catatan</span>
@@ -931,7 +1155,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                     htmlFor="goal-current"
                     className="block text-xs font-semibold text-[#5E594F] dark:text-[#C8C3B8]"
                   >
-                    Saldo Terkumpul Awal (Rp)
+                    {editingGoal ? 'Saldo Terkumpul Saat Ini (Rp)' : 'Saldo Terkumpul Awal (Rp)'}
                   </label>
                   <input
                     id="goal-current"
@@ -947,6 +1171,13 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                       {formatRupiah(Number(currentInput))}
                     </p>
                   )}
+                  {editingGoal &&
+                    Math.round(Number(currentInput) || 0) !==
+                      Math.round(editingGoal.currentAmount || 0) && (
+                      <p className="text-[11px] font-medium text-[#8C6D1F] dark:text-[#E2BC59]">
+                        Perubahan saldo otomatis dicatat sebagai Jurnal Penyesuaian.
+                      </p>
+                    )}
                 </div>
               </div>
 
@@ -1005,6 +1236,175 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                   className="px-5 py-2.5 rounded-xl bg-[#102A43] dark:bg-[#C8AD7F] hover:bg-[#223F28] dark:hover:bg-[#B28922] text-white text-xs font-bold disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
                   {saving ? 'Menyimpan...' : editingGoal ? 'Simpan Perubahan' : 'Simpan Goal'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* RELEASE / WITHDRAW ALLOCATED SAVINGS MODAL */}
+      {releaseGoal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="release-goal-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !releasing) setReleaseGoal(null);
+          }}
+        >
+          <div className="bg-white dark:bg-[#171917] border border-[#EAE6DC] dark:border-[#2C2F2B] w-full sm:max-w-[460px] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl">
+            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-[#EFECE4] dark:border-[#282B27]">
+              <div className="min-w-0">
+                <h2
+                  id="release-goal-modal-title"
+                  className="text-base sm:text-lg font-extrabold text-[#1F1D18] dark:text-[#F3F1EB] flex items-center gap-2"
+                >
+                  <ArrowDownLeft className="w-5 h-5 text-[#2E6A40] dark:text-[#7BC48B]" />
+                  <span>Tarik / Lepas Dana Tabungan</span>
+                </h2>
+                <p className="text-xs text-[#7A7468] dark:text-[#9A9589] mt-0.5 truncate">
+                  {releaseGoal.title} · Tersedia {formatRupiah(releaseGoal.currentAmount, masked)}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={releasing}
+                onClick={() => setReleaseGoal(null)}
+                aria-label="Tutup form pelepasan dana"
+                className="w-9 h-9 rounded-xl bg-[#F4F1EA] dark:bg-[#242723] text-[#1F1D18] dark:text-[#F3F1EB] flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmRelease} className="px-5 py-4 space-y-4">
+              {releaseError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-[#F6E9E7] dark:bg-[#3A2220] text-[#8B4F47] dark:text-[#F2B5AD] text-xs font-semibold"
+                >
+                  {releaseError}
+                </div>
+              )}
+
+              <div className="rounded-xl bg-[#EEF4F0] dark:bg-[#1E2E23] border border-[#CFE0D5] dark:border-[#2C4735] px-3 py-2 text-[11px] text-[#1D3B28] dark:text-[#9FD6B0] leading-snug">
+                Dana yang dilepas kembali berstatus <strong>saldo bebas</strong> di wallet tanpa mengubah total aset aktual Anda.
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="release-amount"
+                    className="block text-xs font-semibold text-[#5E594F] dark:text-[#C8C3B8]"
+                  >
+                    Nominal Pelepasan (Rp)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReleaseAmountInput(
+                        String(Math.max(0, Math.round(releaseGoal.currentAmount || 0)))
+                      )
+                    }
+                    className="text-[11px] font-bold text-[#102A43] dark:text-[#C8AD7F] hover:underline cursor-pointer"
+                  >
+                    Lepas Semua
+                  </button>
+                </div>
+                <input
+                  id="release-amount"
+                  type="text"
+                  inputMode="numeric"
+                  value={releaseAmountInput}
+                  onChange={(e) => setReleaseAmountInput(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="Contoh: 500000"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-sm font-bold font-num text-[#1F1D18] dark:text-[#F3F1EB] focus:outline-none focus:ring-2 focus:ring-[#2E6A40]/40"
+                />
+                {Number(releaseAmountInput) > 0 && (
+                  <p className="text-[11px] font-semibold font-num text-[#2E6A40] dark:text-[#7BC48B]">
+                    {formatRupiah(Number(releaseAmountInput))}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="release-wallet"
+                    className="block text-xs font-semibold text-[#5E594F] dark:text-[#C8C3B8]"
+                  >
+                    Wallet Tujuan Bebas
+                  </label>
+                  <select
+                    id="release-wallet"
+                    value={releaseWalletId}
+                    onChange={(e) => setReleaseWalletId(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-xs font-semibold text-[#1F1D18] dark:text-[#F3F1EB]"
+                  >
+                    {wallets.length === 0 ? (
+                      <option value="">Wallet Utama</option>
+                    ) : (
+                      wallets.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {formatWalletLabel(w.name)}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="release-date"
+                    className="block text-xs font-semibold text-[#5E594F] dark:text-[#C8C3B8]"
+                  >
+                    Tanggal
+                  </label>
+                  <input
+                    id="release-date"
+                    type="date"
+                    value={releaseDate}
+                    onChange={(e) => setReleaseDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-xs font-num text-[#1F1D18] dark:text-[#F3F1EB]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="release-note"
+                  className="block text-xs font-semibold text-[#5E594F] dark:text-[#C8C3B8]"
+                >
+                  Catatan (Opsional)
+                </label>
+                <input
+                  id="release-note"
+                  type="text"
+                  maxLength={300}
+                  value={releaseNote}
+                  onChange={(e) => setReleaseNote(e.target.value)}
+                  placeholder="Contoh: Digunakan untuk realisasi pembelian"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-xs text-[#1F1D18] dark:text-[#F3F1EB]"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-[#EFECE4] dark:border-[#282B27] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={releasing}
+                  onClick={() => setReleaseGoal(null)}
+                  className="px-4 py-2.5 rounded-xl bg-[#F4F1EA] dark:bg-[#242723] text-[#1F1D18] dark:text-[#E6E2D8] text-xs font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={releasing}
+                  className="px-5 py-2.5 rounded-xl bg-[#2E6A40] hover:bg-[#245533] text-white text-xs font-bold disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  {releasing ? 'Memproses...' : 'Lepas Dana Sekarang'}
                 </button>
               </div>
             </form>

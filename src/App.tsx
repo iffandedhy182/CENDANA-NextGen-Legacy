@@ -49,6 +49,7 @@ import {
   markAllDeveloperNotificationsReadDocs,
   markDeveloperNotificationReadDoc,
   payBillDoc,
+  releaseSavingsGoalDoc,
   reorderCategoriesDoc,
   reorderWalletsDoc,
   saveAboutAppConfig,
@@ -128,13 +129,16 @@ import type {
   WalletColorTheme,
 } from './types/kasbon';
 import {
+  MAX_KASBON_NOMINAL,
   computeBudgetProgress,
   computeMonthlyReport,
   computeNetWorth,
   formatRupiah,
   getTodayIsoDate,
   getWalletCategoryGroup,
+  isLegacySavingsExpenseTransaction,
   sortWalletsByGroup,
+  validateSavingsNominal,
 } from './utils/finance';
 import {
   DEFAULT_PRO_PRICING_CONFIG,
@@ -1868,7 +1872,10 @@ export default function App() {
   };
 
   // Derived analytics
-  const netWorth = useMemo(() => computeNetWorth(wallets), [wallets]);
+  const netWorth = useMemo(
+    () => computeNetWorth(wallets, savingsGoals),
+    [wallets, savingsGoals]
+  );
   const overviewReport = useMemo(
     () =>
       computeMonthlyReport(
@@ -1877,9 +1884,10 @@ export default function App() {
         selectedYear,
         selectedMonth,
         [],
-        overviewScope
+        overviewScope,
+        savingsGoals
       ),
-    [transactions, categories, selectedYear, selectedMonth, overviewScope]
+    [transactions, categories, selectedYear, selectedMonth, overviewScope, savingsGoals]
   );
   const budgetProgress = useMemo(
     () =>
@@ -1888,9 +1896,10 @@ export default function App() {
         categories,
         selectedYear,
         selectedMonth,
-        overviewScope
+        overviewScope,
+        savingsGoals
       ),
-    [transactions, categories, selectedYear, selectedMonth, overviewScope]
+    [transactions, categories, selectedYear, selectedMonth, overviewScope, savingsGoals]
   );
 
   const handleChangeMonth = (delta: number) => {
@@ -1953,10 +1962,22 @@ export default function App() {
   // --- CRUD HANDLERS (Real-time Firebase Cloud + Instant Demo Mode) ---
 
   const handleSubmitTx = async (payload: TransactionFormPayload, existingTx: Transaction | null) => {
-    const wallet = wallets.find((w) => w.id === payload.walletId);
+    const amountValidation = validateSavingsNominal(payload.amount, { label: 'Nominal transaksi' });
+    if (!amountValidation.valid) {
+      throw new Error(amountValidation.error || 'Nominal transaksi tidak valid.');
+    }
+    const safeAmount = amountValidation.sanitized;
+    const safeFee = Math.max(0, Math.min(1_000_000_000, Math.round(payload.adminFee || 0)));
+    const safePayload: TransactionFormPayload = {
+      ...payload,
+      amount: safeAmount,
+      adminFee: safeFee,
+    };
+
+    const wallet = wallets.find((w) => w.id === safePayload.walletId);
     const linkedGoal =
-      payload.type === 'expense'
-        ? savingsGoals.find((g) => g.id === payload.categoryId)
+      safePayload.type === 'savings_allocate' || safePayload.type === 'expense'
+        ? savingsGoals.find((g) => g.id === safePayload.categoryId)
         : undefined;
 
     if (firebaseUser) {
@@ -1964,7 +1985,7 @@ export default function App() {
         await updateTransactionDoc(
           firebaseUser.uid,
           existingTx,
-          { ...payload, toWalletId: existingTx.toWalletId, linkedLoanId: '' },
+          { ...safePayload, toWalletId: existingTx.toWalletId, linkedLoanId: '' },
           wallets,
           savingsGoals
         );
@@ -1972,45 +1993,51 @@ export default function App() {
       } else {
         await createTransactionDoc(
           firebaseUser.uid,
-          { ...payload, toWalletId: '', linkedLoanId: '' },
+          { ...safePayload, toWalletId: '', linkedLoanId: '' },
           wallet,
           linkedGoal
         );
         showToast(
           linkedGoal
-            ? `Tabungan untuk "${linkedGoal.title}" tercatat di Firebase Cloud`
+            ? `Alokasi tabungan "${linkedGoal.title}" tercatat di Firebase Cloud`
             : 'Transaksi baru tersimpan di Firebase Cloud'
         );
         setSuccessCelebration({
           isOpen: true,
-          title: linkedGoal ? `Setoran "${linkedGoal.title}" Berhasil!` : 'Transaksi Berhasil Dicatat!',
+          title: linkedGoal ? `Alokasi "${linkedGoal.title}" Berhasil!` : 'Transaksi Berhasil Dicatat!',
           message: linkedGoal
-            ? `Setoran sebesar ${formatRupiah(payload.amount)} telah dicatat.`
-            : `Transaksi ${payload.type === 'income' ? 'Pemasukan' : payload.type === 'expense' ? 'Pengeluaran' : 'Transfer'} sebesar ${formatRupiah(payload.amount)} tersimpan.`,
+            ? `Alokasi tabungan sebesar ${formatRupiah(safePayload.amount)} telah dicatat ke goal tanpa mengurangi total aset.`
+            : `Transaksi ${safePayload.type === 'income' ? 'Pemasukan' : safePayload.type === 'expense' ? 'Pengeluaran' : 'Alokasi'} sebesar ${formatRupiah(safePayload.amount)} tersimpan.`,
           type: linkedGoal ? 'goal' : 'transaction',
         });
       }
       return;
     }
 
-    if (existingTx) {
-      const oldDelta =
-        existingTx.type === 'income'
-          ? existingTx.amount
-          : -(existingTx.amount + (existingTx.adminFee || 0));
-      const newDelta =
-        payload.type === 'income'
-          ? payload.amount
-          : -(payload.amount + (payload.adminFee || 0));
+    const demoCashDelta = (t: Transaction['type'], amt: number, fee: number) => {
+      if (t === 'income') return amt;
+      if (t === 'expense') return -(amt + fee);
+      return 0; // savings_allocate, savings_release, savings_adjust are virtual allocations
+    };
 
-      if (existingTx.type === 'expense' || existingTx.type === 'income') {
+    if (existingTx) {
+      const oldDelta = demoCashDelta(existingTx.type, existingTx.amount, existingTx.adminFee || 0);
+      const newDelta = demoCashDelta(safePayload.type, safePayload.amount, safePayload.adminFee || 0);
+
+      if (safePayload.type === 'savings_allocate' && wallet && wallet.balance < safePayload.amount) {
+        throw new Error(
+          `Saldo wallet "${wallet.name}" (${formatRupiah(wallet.balance)}) tidak mencukupi untuk alokasi ini.`
+        );
+      }
+
+      if (oldDelta !== 0 || newDelta !== 0) {
         for (const w of wallets) {
           let nextBalance = w.balance;
-          if (w.id === existingTx.walletId && w.id === payload.walletId) {
+          if (w.id === existingTx.walletId && w.id === safePayload.walletId) {
             nextBalance = w.balance + (newDelta - oldDelta);
           } else if (w.id === existingTx.walletId) {
             nextBalance = w.balance - oldDelta;
-          } else if (w.id === payload.walletId) {
+          } else if (w.id === safePayload.walletId) {
             nextBalance = w.balance + newDelta;
           }
           if (nextBalance < 0) {
@@ -2018,51 +2045,76 @@ export default function App() {
               `Saldo wallet "${w.name}" tidak mencukupi. Saldo tidak boleh bernilai minus.`
             );
           }
+          if (nextBalance > MAX_KASBON_NOMINAL) {
+            throw new Error('Saldo wallet melebihi batas maksimal.');
+          }
+        }
+      }
+
+      const oldGoalWasLinked =
+        existingTx.type === 'savings_allocate' ||
+        existingTx.type === 'savings_release' ||
+        isLegacySavingsExpenseTransaction(existingTx, savingsGoals);
+      const oldGoalId = oldGoalWasLinked ? existingTx.categoryId : '';
+      const newGoalId = linkedGoal ? linkedGoal.id : '';
+
+      const oldGoalSign = existingTx.type === 'savings_release' ? -1 : 1;
+      const newGoalSign = 1;
+
+      if (oldGoalId || newGoalId) {
+        for (const g of savingsGoals) {
+          let deltaG = 0;
+          if (g.id === oldGoalId) deltaG -= existingTx.amount * oldGoalSign;
+          if (g.id === newGoalId) deltaG += safePayload.amount * newGoalSign;
+          const nextSaved = Math.round(g.currentAmount + deltaG);
+          if (nextSaved < 0) {
+            throw new Error(`Perubahan dibatalkan karena saldo goal "${g.title}" tidak mencukupi.`);
+          }
+          if (nextSaved > MAX_KASBON_NOMINAL) {
+            throw new Error('Saldo terkumpul goal melebihi batas maksimal.');
+          }
         }
       }
 
       setTransactions((prev) =>
-        prev.map((t) => (t.id === existingTx.id ? { ...t, ...payload } : t))
+        prev.map((t) => (t.id === existingTx.id ? { ...t, ...safePayload } : t))
       );
-      if (existingTx.type === 'expense' || existingTx.type === 'income') {
+      if (oldDelta !== 0 || newDelta !== 0) {
         setWallets((prev) =>
           prev.map((w) => {
-            if (w.id === existingTx.walletId && w.id === payload.walletId) {
+            if (w.id === existingTx.walletId && w.id === safePayload.walletId) {
               return { ...w, balance: w.balance + (newDelta - oldDelta) };
             }
             if (w.id === existingTx.walletId) return { ...w, balance: w.balance - oldDelta };
-            if (w.id === payload.walletId) return { ...w, balance: w.balance + newDelta };
+            if (w.id === safePayload.walletId) return { ...w, balance: w.balance + newDelta };
             return w;
           })
         );
       }
-      const oldGoalId = existingTx.type === 'expense' ? existingTx.categoryId : '';
-      const newGoalId = payload.type === 'expense' ? payload.categoryId : '';
       if (oldGoalId || newGoalId) {
         setSavingsGoals((prev) =>
           prev.map((g) => {
-            if (g.id === oldGoalId && g.id === newGoalId) {
-              const nextSaved = Math.max(0, Math.round(g.currentAmount + (payload.amount - existingTx.amount)));
-              return { ...g, currentAmount: nextSaved, status: nextSaved >= g.targetAmount ? 'completed' : 'active' };
-            }
-            if (g.id === oldGoalId) {
-              const nextSaved = Math.max(0, Math.round(g.currentAmount - existingTx.amount));
-              return { ...g, currentAmount: nextSaved, status: nextSaved >= g.targetAmount ? 'completed' : 'active' };
-            }
-            if (g.id === newGoalId) {
-              const nextSaved = Math.max(0, Math.round(g.currentAmount + payload.amount));
-              return { ...g, currentAmount: nextSaved, status: nextSaved >= g.targetAmount ? 'completed' : 'active' };
-            }
-            return g;
+            let deltaG = 0;
+            if (g.id === oldGoalId) deltaG -= existingTx.amount * oldGoalSign;
+            if (g.id === newGoalId) deltaG += safePayload.amount * newGoalSign;
+            if (deltaG === 0) return g;
+            const nextSaved = Math.max(0, Math.round(g.currentAmount + deltaG));
+            return {
+              ...g,
+              currentAmount: nextSaved,
+              status: nextSaved >= g.targetAmount ? 'completed' : 'active',
+            };
           })
         );
       }
       showToast('Transaksi berhasil diperbarui');
     } else {
-      const delta =
-        payload.type === 'income'
-          ? payload.amount
-          : -(payload.amount + (payload.adminFee || 0));
+      if (safePayload.type === 'savings_allocate' && wallet && wallet.balance < safePayload.amount) {
+        throw new Error(
+          `Saldo wallet "${wallet.name}" (${formatRupiah(wallet.balance)}) tidak mencukupi untuk alokasi ini.`
+        );
+      }
+      const delta = demoCashDelta(safePayload.type, safePayload.amount, safePayload.adminFee || 0);
       if (wallet && delta < 0 && wallet.balance + delta < 0) {
         throw new Error(
           `Saldo wallet "${wallet.name}" tidak mencukupi (tersedia ${formatRupiah(wallet.balance)}). Saldo tidak boleh minus.`
@@ -2072,12 +2124,12 @@ export default function App() {
       const newTx: Transaction = {
         id: `tx-${Date.now()}`,
         ownerId: profile.uid,
-        ...payload,
+        ...safePayload,
         toWalletId: '',
         linkedLoanId: '',
       };
       setTransactions((prev) => [newTx, ...prev]);
-      if (wallet) {
+      if (wallet && delta !== 0) {
         setWallets((prev) =>
           prev.map((w) => (w.id === wallet.id ? { ...w, balance: w.balance + delta } : w))
         );
@@ -2086,7 +2138,10 @@ export default function App() {
         setSavingsGoals((prev) =>
           prev.map((g) => {
             if (g.id !== linkedGoal.id) return g;
-            const nextSaved = Math.max(0, Math.round(g.currentAmount + payload.amount));
+            const nextSaved = Math.min(
+              MAX_KASBON_NOMINAL,
+              Math.max(0, Math.round(g.currentAmount + safePayload.amount))
+            );
             return {
               ...g,
               currentAmount: nextSaved,
@@ -2097,15 +2152,15 @@ export default function App() {
       }
       showToast(
         linkedGoal
-          ? `Tabungan untuk "${linkedGoal.title}" berhasil dicatat`
+          ? `Alokasi tabungan "${linkedGoal.title}" berhasil dicatat`
           : 'Transaksi baru berhasil dicatat'
       );
       setSuccessCelebration({
         isOpen: true,
-        title: linkedGoal ? `Setoran "${linkedGoal.title}" Berhasil!` : 'Transaksi Berhasil Dicatat!',
+        title: linkedGoal ? `Alokasi "${linkedGoal.title}" Berhasil!` : 'Transaksi Berhasil Dicatat!',
         message: linkedGoal
-          ? `Setoran sebesar ${formatRupiah(payload.amount)} telah dicatat.`
-          : `Transaksi baru sebesar ${formatRupiah(payload.amount)} berhasil dicatat.`,
+          ? `Alokasi tabungan sebesar ${formatRupiah(safePayload.amount)} telah dicatat ke goal tanpa mengurangi total aset.`
+          : `Transaksi baru sebesar ${formatRupiah(safePayload.amount)} berhasil dicatat.`,
         type: linkedGoal ? 'goal' : 'transaction',
       });
     }
@@ -2118,23 +2173,46 @@ export default function App() {
       return;
     }
     if (tx.type === 'expense' || tx.type === 'income') {
-      const revert = tx.type === 'income' ? -tx.amount : tx.amount + (tx.adminFee || 0);
+      const cashDelta =
+        tx.type === 'income'
+          ? tx.amount
+          : -(tx.amount + (tx.adminFee || 0));
+      const revert = -cashDelta;
       const targetWallet = wallets.find((w) => w.id === tx.walletId);
       if (targetWallet && targetWallet.balance + revert < 0) {
         throw new Error(
-          `Penghapusan transaksi pemasukan dibatalkan karena membuat saldo wallet "${targetWallet.name}" bernilai minus.`
+          `Penghapusan transaksi dibatalkan karena membuat saldo wallet "${targetWallet.name}" bernilai minus.`
         );
       }
       setWallets((prev) =>
         prev.map((w) => (w.id === tx.walletId ? { ...w, balance: w.balance + revert } : w))
       );
     }
-    setTransactions((prev) => prev.filter((t) => t.id !== tx.id));
-    if (tx.type === 'expense' && tx.categoryId) {
+
+    const isGoalLinked =
+      tx.type === 'savings_allocate' ||
+      tx.type === 'savings_release' ||
+      tx.type === 'savings_adjust' ||
+      isLegacySavingsExpenseTransaction(tx, savingsGoals);
+
+    if (isGoalLinked && tx.categoryId) {
+      let goalDelta = tx.type === 'savings_release' ? -tx.amount : tx.amount;
+      if (tx.type === 'savings_adjust') {
+        const dirDown =
+          String(tx.place || '').toLowerCase() === 'adjust_down' ||
+          String(tx.title || '').includes('(-)');
+        goalDelta = dirDown ? -tx.amount : tx.amount;
+      }
+      const targetGoal = savingsGoals.find((g) => g.id === tx.categoryId);
+      if (targetGoal && targetGoal.currentAmount - goalDelta < 0) {
+        throw new Error(
+          `Catatan tidak dapat dihapus karena saldo goal "${targetGoal.title}" sudah dilepas/berubah.`
+        );
+      }
       setSavingsGoals((prev) =>
         prev.map((g) => {
           if (g.id !== tx.categoryId) return g;
-          const reverted = Math.max(0, Math.round(g.currentAmount - tx.amount));
+          const reverted = Math.max(0, Math.round(g.currentAmount - goalDelta));
           return {
             ...g,
             currentAmount: reverted,
@@ -2143,10 +2221,19 @@ export default function App() {
         })
       );
     }
+
+    setTransactions((prev) => prev.filter((t) => t.id !== tx.id));
     showToast('Transaksi berhasil dihapus');
   };
 
   const handleClearAllTransactions = async () => {
+    const hasAllocatedGoals = savingsGoals.some((g) => (Number(g.currentAmount) || 0) > 0);
+    if (hasAllocatedGoals) {
+      showToast(
+        'Lepas saldo NabungYuk!! terlebih dahulu sebelum menghapus seluruh riwayat transaksi.'
+      );
+      return;
+    }
     if (firebaseUser) {
       const count = await deleteAllTransactionsForUser(firebaseUser.uid);
       showToast(
@@ -2478,15 +2565,28 @@ export default function App() {
   };
 
   const handleAddSavingsGoal = async (payload: SavingsGoalFormPayload) => {
+    const targetCheck = validateSavingsNominal(payload.targetAmount, { label: 'Target nominal' });
+    if (!targetCheck.valid) {
+      throw new Error(targetCheck.error || 'Target nominal tabungan tidak valid.');
+    }
+    const currentCheck = validateSavingsNominal(payload.currentAmount || 0, {
+      allowZero: true,
+      label: 'Saldo terkumpul awal',
+    });
+    if (!currentCheck.valid) {
+      throw new Error(currentCheck.error || 'Saldo terkumpul awal tidak valid.');
+    }
+    const safeTarget = targetCheck.sanitized;
+    const safeCurrent = currentCheck.sanitized;
+    const willBeActive = safeCurrent < safeTarget;
+
     const activeGoalsCount = savingsGoals.filter(
-      (g) => (Number(g.currentAmount) || 0) < (Number(g.targetAmount) || 1)
+      (g) => g.status === 'active' || (Number(g.currentAmount) || 0) < (Number(g.targetAmount) || 1)
     ).length;
-    if (!subscription.isPro && activeGoalsCount >= FREE_PLAN_LIMITS.maxActiveSavingsGoals) {
+    if (!subscription.isPro && willBeActive && activeGoalsCount >= FREE_PLAN_LIMITS.maxActiveSavingsGoals) {
       openUpgradeModal('savings_goal');
       return;
     }
-    const safeTarget = Math.max(1, Math.round(payload.targetAmount));
-    const safeCurrent = Math.max(0, Math.round(payload.currentAmount));
     if (firebaseUser) {
       await createSavingsGoalDoc(firebaseUser.uid, {
         ...payload,
@@ -2524,13 +2624,28 @@ export default function App() {
   };
 
   const handleUpdateSavingsGoal = async (goalId: string, payload: SavingsGoalFormPayload) => {
-    const safeTarget = Math.max(1, Math.round(payload.targetAmount));
-    const safeCurrent = Math.max(0, Math.round(payload.currentAmount));
+    const targetCheck = validateSavingsNominal(payload.targetAmount, { label: 'Target nominal' });
+    if (!targetCheck.valid) {
+      throw new Error(targetCheck.error || 'Target nominal tabungan tidak valid.');
+    }
+    const currentCheck = validateSavingsNominal(payload.currentAmount, {
+      allowZero: true,
+      label: 'Saldo terkumpul',
+    });
+    if (!currentCheck.valid) {
+      throw new Error(currentCheck.error || 'Saldo terkumpul tidak valid.');
+    }
+    const safeTarget = targetCheck.sanitized;
+    const safeCurrent = currentCheck.sanitized;
+    const nextStatus: SavingsGoal['status'] = safeCurrent >= safeTarget ? 'completed' : 'active';
+    const defaultWalletId = wallets[0]?.id || '';
+
     if (firebaseUser) {
       await updateSavingsGoalDoc(firebaseUser.uid, goalId, {
         ...payload,
         targetAmount: safeTarget,
         currentAmount: safeCurrent,
+        defaultWalletId,
       });
       showToast('Target tabungan diperbarui di Firebase Cloud');
       setSuccessCelebration({
@@ -2541,22 +2656,65 @@ export default function App() {
       });
       return;
     }
+
+    const prevGoal = savingsGoals.find((g) => g.id === goalId);
+    if (!prevGoal) {
+      throw new Error('Target tabungan tidak ditemukan.');
+    }
+    const otherActiveCount = savingsGoals.filter(
+      (g) => g.id !== goalId && (g.status === 'active' || g.currentAmount < g.targetAmount)
+    ).length;
+    if (
+      !subscription.isPro &&
+      prevGoal.status === 'completed' &&
+      nextStatus === 'active' &&
+      otherActiveCount >= FREE_PLAN_LIMITS.maxActiveSavingsGoals
+    ) {
+      throw new Error(
+        `Kuota Paket Starter maksimal ${FREE_PLAN_LIMITS.maxActiveSavingsGoals} goal aktif terpenuhi. Goal tidak dapat diaktifkan kembali sebelum slot tersedia.`
+      );
+    }
+
+    const safeTitle = payload.title.trim().slice(0, 80) || 'Target Tabungan';
     setSavingsGoals((prev) =>
       prev.map((g) =>
         g.id === goalId
           ? {
               ...g,
-              title: payload.title.trim().slice(0, 80) || 'Target Tabungan',
+              title: safeTitle,
               description: payload.description.trim().slice(0, 300),
               targetAmount: safeTarget,
               currentAmount: safeCurrent,
               targetDate: payload.targetDate,
               colorTheme: payload.colorTheme,
-              status: safeCurrent >= safeTarget ? 'completed' : 'active',
+              status: nextStatus,
             }
           : g
       )
     );
+    if (safeCurrent !== prevGoal.currentAmount) {
+      const delta = safeCurrent - prevGoal.currentAmount;
+      const adjustTx: Transaction = {
+        id: `tx-adj-${Date.now()}`,
+        ownerId: profile.uid,
+        type: 'savings_adjust',
+        amount: Math.abs(delta),
+        adminFee: 0,
+        walletId: defaultWalletId,
+        toWalletId: '',
+        categoryId: goalId,
+        categoryName: `NabungYuk!! · ${safeTitle}`.slice(0, 60),
+        title: delta > 0 ? 'Penyesuaian Saldo (+)' : 'Penyesuaian Saldo (-)',
+        date: todayIso,
+        time: '',
+        personName: '',
+        place: delta > 0 ? 'adjust_up' : 'adjust_down',
+        needOrWant: 'none',
+        linkedLoanId: '',
+        note: `Jurnal penyesuaian saldo: ${formatRupiah(prevGoal.currentAmount)} -> ${formatRupiah(safeCurrent)}`,
+      };
+      setTransactions((prev) => [adjustTx, ...prev]);
+    }
     showToast('Target tabungan diperbarui');
     setSuccessCelebration({
       isOpen: true,
@@ -2566,11 +2724,119 @@ export default function App() {
     });
   };
 
-  const handleDeleteSavingsGoal = async (goal: SavingsGoal) => {
+  const handleReleaseSavingsGoal = async (
+    goal: SavingsGoal,
+    payload: { walletId: string; amount: number; date: string; note: string }
+  ) => {
+    const amountCheck = validateSavingsNominal(payload.amount, { label: 'Nominal pelepasan' });
+    if (!amountCheck.valid) {
+      throw new Error(amountCheck.error || 'Nominal pelepasan tidak valid.');
+    }
+    const safeAmount = amountCheck.sanitized;
+
     if (firebaseUser) {
-      await deleteSavingsGoalDoc(firebaseUser.uid, goal.id);
+      await releaseSavingsGoalDoc(firebaseUser.uid, {
+        goal,
+        walletId: payload.walletId || wallets[0]?.id || '',
+        amount: safeAmount,
+        date: payload.date || todayIso,
+        note: payload.note,
+      });
+      showToast(`Dana ${formatRupiah(safeAmount)} dilepas ke saldo bebas`);
+      return;
+    }
+
+    const liveCurrent = Math.max(0, Math.round(Number(goal.currentAmount) || 0));
+    if (safeAmount > liveCurrent) {
+      throw new Error(
+        `Nominal pelepasan melebihi alokasi goal "${goal.title}" (${formatRupiah(liveCurrent)}).`
+      );
+    }
+    const nextSaved = Math.max(0, liveCurrent - safeAmount);
+    const nextStatus: SavingsGoal['status'] = nextSaved >= goal.targetAmount ? 'completed' : 'active';
+    const otherActiveCount = savingsGoals.filter(
+      (g) => g.id !== goal.id && (g.status === 'active' || g.currentAmount < g.targetAmount)
+    ).length;
+    if (
+      !subscription.isPro &&
+      goal.status === 'completed' &&
+      nextStatus === 'active' &&
+      otherActiveCount >= FREE_PLAN_LIMITS.maxActiveSavingsGoals
+    ) {
+      throw new Error(
+        `Kuota Paket Starter maksimal ${FREE_PLAN_LIMITS.maxActiveSavingsGoals} goal aktif terpenuhi. Goal selesai tidak dapat diaktifkan kembali sebelum slot tersedia.`
+      );
+    }
+
+    const releaseTx: Transaction = {
+      id: `tx-rel-${Date.now()}`,
+      ownerId: profile.uid,
+      type: 'savings_release',
+      amount: safeAmount,
+      adminFee: 0,
+      walletId: payload.walletId || wallets[0]?.id || '',
+      toWalletId: '',
+      categoryId: goal.id,
+      categoryName: `NabungYuk!! · ${goal.title}`.slice(0, 60),
+      title: `Pelepasan Dana · ${goal.title}`.slice(0, 120),
+      date: payload.date || todayIso,
+      time: '',
+      personName: '',
+      place: '',
+      needOrWant: 'none',
+      linkedLoanId: '',
+      note: payload.note.trim() || 'Dana dilepas ke saldo bebas wallet',
+    };
+    setTransactions((prev) => [releaseTx, ...prev]);
+    setSavingsGoals((prev) =>
+      prev.map((g) =>
+        g.id === goal.id ? { ...g, currentAmount: nextSaved, status: nextStatus } : g
+      )
+    );
+    showToast(`Dana ${formatRupiah(safeAmount)} dilepas ke saldo bebas`);
+  };
+
+  const handleDeleteSavingsGoal = async (
+    goal: SavingsGoal,
+    options?: { releaseAndDetach?: boolean }
+  ) => {
+    const defaultWalletId = wallets[0]?.id || '';
+    if (firebaseUser) {
+      await deleteSavingsGoalDoc(firebaseUser.uid, goal.id, {
+        releaseAndDetach: Boolean(options?.releaseAndDetach),
+        defaultWalletId,
+      });
       showToast(`Target "${goal.title}" dihapus`);
       return;
+    }
+
+    const liveCurrent = Math.max(0, Math.round(Number(goal.currentAmount) || 0));
+    if (liveCurrent > 0 && !options?.releaseAndDetach) {
+      throw new Error(
+        `Goal "${goal.title}" masih menyimpan alokasi ${formatRupiah(liveCurrent)}. Lepas dana terlebih dahulu atau pilih "Lepas Saldo & Hapus".`
+      );
+    }
+    if (liveCurrent > 0 && options?.releaseAndDetach) {
+      const releaseTx: Transaction = {
+        id: `tx-rel-${Date.now()}`,
+        ownerId: profile.uid,
+        type: 'savings_release',
+        amount: liveCurrent,
+        adminFee: 0,
+        walletId: defaultWalletId,
+        toWalletId: '',
+        categoryId: goal.id,
+        categoryName: `NabungYuk!! · ${goal.title}`.slice(0, 60),
+        title: `Pelepasan Dana · ${goal.title}`.slice(0, 120),
+        date: todayIso,
+        time: '',
+        personName: '',
+        place: '',
+        needOrWant: 'none',
+        linkedLoanId: '',
+        note: `Otomatis dilepas saat penghapusan goal "${goal.title}"`,
+      };
+      setTransactions((prev) => [releaseTx, ...prev]);
     }
     setSavingsGoals((prev) => prev.filter((g) => g.id !== goal.id));
     showToast(`Target "${goal.title}" dihapus`);
@@ -3107,6 +3373,7 @@ export default function App() {
                      wallets={wallets}
                      categories={categories}
                      bills={bills}
+                     savingsGoals={savingsGoals}
                      budgetProgress={budgetProgress}
                      masked={masked}
                      isPro={subscription.isPro}
@@ -3132,6 +3399,7 @@ export default function App() {
               <TransactionsTab
                 transactions={transactions}
                 wallets={wallets}
+                savingsGoals={savingsGoals}
                 selectedYear={selectedYear}
                 selectedMonth={selectedMonth}
                 masked={masked}
@@ -3172,6 +3440,7 @@ export default function App() {
               <BudgetsTab
                 categories={categories}
                 transactions={transactions}
+                savingsGoals={savingsGoals}
                 selectedYear={selectedYear}
                 selectedMonth={selectedMonth}
                 masked={masked}
@@ -3191,6 +3460,7 @@ export default function App() {
                 transactions={transactions}
                 wallets={wallets}
                 categories={categories}
+                savingsGoals={savingsGoals}
                 netWorth={netWorth}
                 selectedYear={selectedYear}
                 selectedMonth={selectedMonth}
@@ -3213,6 +3483,7 @@ export default function App() {
                 goals={savingsGoals}
                 transactions={transactions}
                 wallets={wallets}
+                netWorth={netWorth}
                 selectedYear={selectedYear}
                 selectedMonth={selectedMonth}
                 todayIso={todayIso}
@@ -3223,6 +3494,7 @@ export default function App() {
                 onOpenUpgrade={openUpgradeModal}
                 onAddGoal={handleAddSavingsGoal}
                 onUpdateGoal={handleUpdateSavingsGoal}
+                onReleaseGoal={handleReleaseSavingsGoal}
                 onDeleteGoal={handleDeleteSavingsGoal}
                 onContributeGoal={(goal) => {
                   setEditingTx(null);

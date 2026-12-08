@@ -38,6 +38,7 @@ import type {
   OverviewPeriodScope,
   PaywallFeatureKey,
   RecurringBill,
+  SavingsGoal,
   TabId,
   Transaction,
   Wallet,
@@ -147,6 +148,7 @@ interface OverviewTabProps {
   wallets: Wallet[];
   categories: Category[];
   bills: RecurringBill[];
+  savingsGoals?: SavingsGoal[];
   budgetProgress: BudgetProgressItem[];
   masked: boolean;
   isPro: boolean;
@@ -176,6 +178,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   wallets,
   categories,
   bills,
+  savingsGoals = [],
   masked,
   isPro,
   isSuperuser = false,
@@ -278,8 +281,16 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   );
 
   const monitorBudgetProgress = useMemo(
-    () => computeBudgetProgress(transactions, categories, monitorYear, monitorMonth, monitorScope),
-    [transactions, categories, monitorYear, monitorMonth, monitorScope]
+    () =>
+      computeBudgetProgress(
+        transactions,
+        categories,
+        monitorYear,
+        monitorMonth,
+        monitorScope,
+        savingsGoals
+      ),
+    [transactions, categories, monitorYear, monitorMonth, monitorScope, savingsGoals]
   );
 
   const validPinnedIds = useMemo(() => {
@@ -1819,6 +1830,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         transactions={transactions}
         bills={bills}
         wallets={wallets}
+        savingsGoals={savingsGoals}
         selectedYear={selectedYear}
         selectedMonth={selectedMonth}
         todayIso={todayIso}

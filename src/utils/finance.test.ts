@@ -770,10 +770,297 @@ test('getMonthlySavingsHistory filters monthly savings deposits, resolves goal t
   assert.equal(augHistory[1].detailNote, '');
 });
 
+test('Allocated Savings Ledger preserves netWorth/totalWalletBalance and excludes savings ledger + legacy deposits from consumption metrics', async () => {
+  const {
+    computeBudgetProgress,
+    computeMonthlyReport,
+    computeNetWorth,
+    computeTransactionsPeriodSummary,
+    computeWalletLedgerStats,
+    filterTransactionsForReportCategory,
+    getMonthlySavingsHistory,
+  } = await import('./finance');
 
+  const wallets: Wallet[] = [
+    {
+      id: 'w-bca',
+      ownerId: 'u1',
+      name: 'BCA',
+      bankType: 'BCA',
+      balance: 15_000_000,
+      isPrimary: true,
+      colorTheme: 'teal',
+      note: '',
+    },
+    {
+      id: 'w-tunai',
+      ownerId: 'u1',
+      name: 'Dana Tunai',
+      bankType: 'Dana Tunai',
+      balance: 2_000_000,
+      isPrimary: false,
+      colorTheme: 'gold',
+      note: '',
+    },
+  ];
 
+  const goals: SavingsGoal[] = [
+    {
+      id: 'goal-1',
+      ownerId: 'u1',
+      title: 'Dana Darurat',
+      description: '',
+      targetAmount: 20_000_000,
+      currentAmount: 5_000_000,
+      targetDate: '2027-01-01',
+      colorTheme: 'forest',
+      status: 'active',
+    },
+    {
+      id: 'goal-2',
+      ownerId: 'u1',
+      title: 'Umroh',
+      description: '',
+      targetAmount: 30_000_000,
+      currentAmount: 3_000_000,
+      targetDate: '2027-06-01',
+      colorTheme: 'gold',
+      status: 'active',
+    },
+  ];
 
+  const categories: Category[] = [
+    {
+      id: 'cat-makan',
+      ownerId: 'u1',
+      name: 'Makan & Minum',
+      type: 'expense',
+      icon: 'utensils',
+      colorTheme: 'terracotta',
+      monthlyBudget: 2_000_000,
+    },
+    {
+      id: 'cat-gaji',
+      ownerId: 'u1',
+      name: 'Gaji',
+      type: 'income',
+      icon: 'briefcase',
+      colorTheme: 'forest',
+      monthlyBudget: 0,
+    },
+  ];
 
+  const txs: Transaction[] = [
+    {
+      id: 'tx-income',
+      ownerId: 'u1',
+      type: 'income',
+      amount: 10_000_000,
+      adminFee: 0,
+      walletId: 'w-bca',
+      toWalletId: '',
+      categoryId: 'cat-gaji',
+      categoryName: 'Gaji',
+      title: 'Gaji Bulanan',
+      date: '2026-11-01',
+      time: '08:00',
+      personName: '',
+      place: '',
+      needOrWant: 'none',
+      linkedLoanId: '',
+      note: '',
+    },
+    {
+      id: 'tx-food',
+      ownerId: 'u1',
+      type: 'expense',
+      amount: 500_000,
+      adminFee: 0,
+      walletId: 'w-tunai',
+      toWalletId: '',
+      categoryId: 'cat-makan',
+      categoryName: 'Makan & Minum',
+      title: 'Makan & Minum',
+      date: '2026-11-03',
+      time: '12:00',
+      personName: '',
+      place: 'Warung',
+      needOrWant: 'qris',
+      linkedLoanId: '',
+      note: '',
+    },
+    {
+      id: 'tx-alloc',
+      ownerId: 'u1',
+      type: 'savings_allocate',
+      amount: 2_000_000,
+      adminFee: 0,
+      walletId: 'w-bca',
+      toWalletId: '',
+      categoryId: 'goal-1',
+      categoryName: 'NabungYuk!! · Dana Darurat',
+      title: 'Alokasi Dana Darurat',
+      date: '2026-11-05',
+      time: '09:00',
+      personName: '',
+      place: '',
+      needOrWant: 'none',
+      linkedLoanId: '',
+      note: 'Sisihan gaji',
+    },
+    {
+      id: 'tx-release',
+      ownerId: 'u1',
+      type: 'savings_release',
+      amount: 500_000,
+      adminFee: 0,
+      walletId: 'w-bca',
+      toWalletId: '',
+      categoryId: 'goal-1',
+      categoryName: 'NabungYuk!! · Dana Darurat',
+      title: 'Pelepasan Dana Darurat',
+      date: '2026-11-08',
+      time: '14:00',
+      personName: '',
+      place: '',
+      needOrWant: 'none',
+      linkedLoanId: '',
+      note: 'Tarik sebagian',
+    },
+    {
+      id: 'tx-adj-down',
+      ownerId: 'u1',
+      type: 'savings_adjust',
+      amount: 250_000,
+      adminFee: 0,
+      walletId: '',
+      toWalletId: '',
+      categoryId: 'goal-2',
+      categoryName: 'NabungYuk!! · Umroh',
+      title: 'Penyesuaian Saldo (-) · Umroh',
+      date: '2026-11-10',
+      time: '16:00',
+      personName: '',
+      place: 'adjust_down',
+      needOrWant: 'none',
+      linkedLoanId: '',
+      note: 'Koreksi manual',
+    },
+    {
+      id: 'tx-legacy-sav',
+      ownerId: 'u1',
+      type: 'expense',
+      amount: 1_000_000,
+      adminFee: 0,
+      walletId: 'w-bca',
+      toWalletId: '',
+      categoryId: 'goal-2',
+      categoryName: 'Tabungan: Umroh',
+      title: 'Tabungan Umroh Lama',
+      date: '2026-11-02',
+      time: '10:00',
+      personName: '',
+      place: '',
+      needOrWant: 'none',
+      linkedLoanId: '',
+      note: '',
+    },
+  ];
 
+  // 1. Net worth contract: totalWalletBalance === netWorth; allocated & free are broken out cleanly
+  const nw = computeNetWorth(wallets, goals);
+  assert.equal(nw.totalWalletBalance, 17_000_000);
+  assert.equal(nw.netWorth, 17_000_000);
+  assert.equal(nw.allocatedSavings, 8_000_000);
+  assert.equal(nw.freeWalletBalance, 9_000_000);
 
+  // 2. Report, budget, period summary, and drilldown exclude all 4 savings entries from consumption
+  const report = computeMonthlyReport(txs, categories, 2026, 10, [], 'monthly', goals);
+  assert.equal(report.totalInflow, 10_000_000);
+  assert.equal(report.regularExpense, 500_000);
+  assert.equal(report.totalOutflow, 500_000);
+  assert.equal(report.netCashflow, 9_500_000);
 
+  const budgets = computeBudgetProgress(txs, categories, 2026, 10, 'monthly', goals);
+  assert.equal(budgets[0].spent, 500_000);
+
+  const summary = computeTransactionsPeriodSummary(txs, goals);
+  assert.equal(summary.totalIncome, 10_000_000);
+  assert.equal(summary.totalExpense, 500_000);
+  assert.equal(summary.netCashflow, 9_500_000);
+
+  const drilldown = filterTransactionsForReportCategory(
+    txs,
+    'Tabungan: Umroh',
+    'expense',
+    2026,
+    10,
+    [],
+    'monthly',
+    goals
+  );
+  assert.equal(drilldown.length, 0);
+
+  // 3. Wallet stats: virtual allocation & release do not reduce cash netFlow, legacy keeps savings deduction
+  const bcaStats = computeWalletLedgerStats(wallets[0], txs, goals);
+  assert.equal(bcaStats.inflow, 10_000_000);
+  assert.equal(bcaStats.outflow, 0);
+  assert.equal(bcaStats.savings, 1_000_000);
+  assert.equal(bcaStats.virtualAllocated, 1_500_000);
+  assert.equal(bcaStats.netFlow, 9_000_000);
+  assert.equal(bcaStats.openingBalance, 6_000_000);
+
+  // 4. Savings journal parses deposit, release, and adjust_down with signedAmount
+  const history = getMonthlySavingsHistory(txs, goals, 2026, 10);
+  assert.equal(history.length, 4);
+  assert.equal(history[0].tx.id, 'tx-adj-down');
+  assert.equal(history[0].entryKind, 'adjust_down');
+  assert.equal(history[0].signedAmount, -250_000);
+  assert.equal(history[1].tx.id, 'tx-release');
+  assert.equal(history[1].entryKind, 'release');
+  assert.equal(history[1].signedAmount, -500_000);
+  assert.equal(history[2].tx.id, 'tx-alloc');
+  assert.equal(history[2].entryKind, 'deposit');
+  assert.equal(history[2].signedAmount, 2_000_000);
+});
+
+test('computeSavingsGoalProgress detects overdue goals and validateSavingsNominal enforces strict bounds', async () => {
+  const { computeSavingsGoalProgress, MAX_KASBON_NOMINAL, validateSavingsNominal } = await import('./finance');
+
+  const overdue = computeSavingsGoalProgress(
+    { targetAmount: 5_000_000, currentAmount: 1_500_000, targetDate: '2026-10-01' },
+    '2026-10-15'
+  );
+  assert.equal(overdue.isCompleted, false);
+  assert.equal(overdue.isOverdue, true);
+  assert.equal(overdue.daysRemaining, -14);
+
+  const completedPastDate = computeSavingsGoalProgress(
+    { targetAmount: 5_000_000, currentAmount: 5_000_000, targetDate: '2026-10-01' },
+    '2026-10-15'
+  );
+  assert.equal(completedPastDate.isCompleted, true);
+  assert.equal(completedPastDate.isOverdue, false);
+  assert.equal(completedPastDate.daysRemaining, null);
+
+  assert.equal(validateSavingsNominal(0).valid, false);
+  assert.equal(validateSavingsNominal(0, { allowZero: true }).valid, true);
+  assert.equal(validateSavingsNominal(-1000, { allowZero: true }).valid, false);
+  assert.equal(validateSavingsNominal(Number.NaN).valid, false);
+  assert.equal(validateSavingsNominal(MAX_KASBON_NOMINAL + 1).valid, false);
+  assert.equal(validateSavingsNominal(250_000.4).sanitized, 250_000);
+});
+
+test('firestore.rules enforces Allocated Savings Ledger transaction types and Free 2-goal quota slot locks', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const rulesText = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+
+  assert.match(rulesText, /function isProActiveForQuota\(userId\)/);
+  assert.match(rulesText, /function isValidSavingsSlot\(data, userId\)/);
+  assert.match(rulesText, /function holdsActiveSavingsSlotAfter\(userId, goalId\)/);
+  assert.match(rulesText, /slotId in \['slot_1', 'slot_2'\]/);
+  assert.match(rulesText, /'savings_allocate'/);
+  assert.match(rulesText, /'savings_release'/);
+  assert.match(rulesText, /'savings_adjust'/);
+});

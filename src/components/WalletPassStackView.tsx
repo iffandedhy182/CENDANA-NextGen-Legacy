@@ -24,6 +24,7 @@ import {
   Landmark,
   Layers,
   Pencil,
+  PiggyBank,
   Plus,
   ReceiptText,
   Smartphone,
@@ -205,9 +206,20 @@ function CategoryIcon({
 function resolveWalletTxEffect(
   tx: Transaction,
   walletId: string
-): { direction: 'in' | 'out' | 'transfer_in' | 'transfer_out'; signedAmount: number } {
+): {
+  direction: 'in' | 'out' | 'transfer_in' | 'transfer_out' | 'savings_virtual';
+  signedAmount: number;
+} {
   const amt = Math.abs(Number(tx.amount) || 0);
   const fee = Math.max(0, Number(tx.adminFee) || 0);
+
+  if (
+    tx.type === 'savings_allocate' ||
+    tx.type === 'savings_release' ||
+    tx.type === 'savings_adjust'
+  ) {
+    return { direction: 'savings_virtual', signedAmount: fee > 0 ? -fee : 0 };
+  }
 
   if (tx.type === 'transfer') {
     if (tx.toWalletId === walletId && tx.walletId !== walletId) {
@@ -2134,6 +2146,7 @@ export const WalletPassStackView: React.FC<WalletPassStackViewProps> = ({
                             >
                               {filteredWalletTransactions.slice(0, 25).map((tx) => {
                                 const effect = resolveWalletTxEffect(tx, w.id);
+                                const isSavingsVirtual = effect.direction === 'savings_virtual';
                                 const isInflow = effect.signedAmount > 0;
                                 const isTransfer =
                                   effect.direction === 'transfer_in' ||
@@ -2143,7 +2156,11 @@ export const WalletPassStackView: React.FC<WalletPassStackViewProps> = ({
                                   ? effect.direction === 'transfer_in'
                                     ? `Dari ${walletNameById.get(tx.walletId) || 'Akun lain'}`
                                     : `Ke ${walletNameById.get(tx.toWalletId) || 'Akun lain'}`
-                                  : tx.categoryName || 'Transaksi';
+                                  : isSavingsVirtual
+                                    ? tx.type === 'savings_release'
+                                      ? 'Pelepasan Tabungan'
+                                      : 'Alokasi Virtual NabungYuk!!'
+                                    : tx.categoryName || 'Transaksi';
 
                                 return (
                                   <div
@@ -2154,14 +2171,18 @@ export const WalletPassStackView: React.FC<WalletPassStackViewProps> = ({
                                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                       <div
                                         className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                                          isTransfer
-                                            ? 'bg-[#EEF3F7] dark:bg-[#212E38] text-[#3F637D] dark:text-[#9AC0DA]'
-                                            : isInflow
-                                              ? 'bg-[#EAF5ED] dark:bg-[#1C2F22] text-[#102A43] dark:text-[#86CF96]'
-                                              : 'bg-[#F8EBE9] dark:bg-[#35211F] text-[#B45349] dark:text-[#F09A90]'
+                                          isSavingsVirtual
+                                            ? 'bg-[#FAF5E8] dark:bg-[#2C2719] text-[#8C6D1F] dark:text-[#E2BC59]'
+                                            : isTransfer
+                                              ? 'bg-[#EEF3F7] dark:bg-[#212E38] text-[#3F637D] dark:text-[#9AC0DA]'
+                                              : isInflow
+                                                ? 'bg-[#EAF5ED] dark:bg-[#1C2F22] text-[#102A43] dark:text-[#86CF96]'
+                                                : 'bg-[#F8EBE9] dark:bg-[#35211F] text-[#B45349] dark:text-[#F09A90]'
                                         }`}
                                       >
-                                        {isTransfer ? (
+                                        {isSavingsVirtual ? (
+                                          <PiggyBank className="w-4 h-4" />
+                                        ) : isTransfer ? (
                                           <ArrowLeftRight className="w-3.5 h-3.5" />
                                         ) : isInflow ? (
                                           <ArrowDownLeft className="w-4 h-4" />
@@ -2188,14 +2209,22 @@ export const WalletPassStackView: React.FC<WalletPassStackViewProps> = ({
                                     <div className="text-right shrink-0">
                                       <p
                                         className={`text-xs font-extrabold font-num tabular-nums whitespace-nowrap ${
-                                          isInflow
-                                            ? 'text-[#102A43] dark:text-[#86CF96]'
-                                            : 'text-[#B45349] dark:text-[#F09A90]'
+                                          isSavingsVirtual
+                                            ? 'text-[#8C6D1F] dark:text-[#E2BC59]'
+                                            : isInflow
+                                              ? 'text-[#102A43] dark:text-[#86CF96]'
+                                              : 'text-[#B45349] dark:text-[#F09A90]'
                                         }`}
                                       >
-                                        {isInflow ? '+' : '-'}
-                                        {formatRupiah(Math.abs(effect.signedAmount), masked)}
+                                        {isSavingsVirtual
+                                          ? `⇄ ${formatRupiah(Math.abs(Number(tx.amount) || 0), masked)}`
+                                          : `${isInflow ? '+' : '-'}${formatRupiah(Math.abs(effect.signedAmount), masked)}`}
                                       </p>
+                                      {isSavingsVirtual && (
+                                        <p className="text-[9.5px] font-medium text-[#7A7468] dark:text-[#9A9589]">
+                                          Saldo kas tidak terpotong
+                                        </p>
+                                      )}
                                       {tx.adminFee > 0 && !isInflow && (
                                         <p className="text-[9.5px] font-medium font-num tabular-nums text-[#7A7468] dark:text-[#9A9589]">
                                           inc. admin {formatRupiah(tx.adminFee, masked)}

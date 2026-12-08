@@ -8,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -66,6 +67,7 @@ import {
 import {
   computeSevenDayTrialExpiryIso,
   DEFAULT_PRO_PRICING_CONFIG,
+  FREE_PLAN_LIMITS,
   getAuthenticatedEmail,
   isSuperuserEmail,
   isSuperuserIdentity,
@@ -84,14 +86,60 @@ import {
 } from '../data/seedData';
 import {
   clampString,
+  formatRupiah,
+  getTodayIsoDate,
   getWalletCategoryGroup,
+  isLegacySavingsExpenseTransaction,
+  MAX_KASBON_NOMINAL,
   sortCategoriesByOrder,
   sortWalletsByGroup,
+  validateSavingsNominal,
 } from '../utils/finance';
+
+class DomainValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DomainValidationError';
+  }
+}
 
 function generateSafeId(prefix: string): string {
   const random = Math.random().toString(36).slice(2, 10);
   return `${prefix}-${Date.now().toString(36)}-${random}`;
+}
+
+function resolveUserProEligibilityFromData(data: Record<string, unknown> | undefined): boolean {
+  if (!data) return false;
+  const email = typeof data.email === 'string' ? data.email : '';
+  if (isSuperuserEmail(email)) return true;
+  const plan = data.plan === 'pro' ? 'pro' : 'free';
+  const planStatus = typeof data.planStatus === 'string' ? data.planStatus : 'active';
+  if (plan !== 'pro' || planStatus !== 'active') return false;
+  const planCycle = typeof data.planCycle === 'string' ? data.planCycle : 'monthly';
+  const expiresAt = typeof data.expiresAt === 'string' ? data.expiresAt : '';
+  if (planCycle === 'lifetime' && !expiresAt) return true;
+  if (expiresAt) {
+    const expMs = Date.parse(expiresAt);
+    if (Number.isFinite(expMs) && expMs <= Date.now()) return false;
+  }
+  return true;
+}
+
+function getWalletCashDelta(type: Transaction['type'], amount: number, adminFee: number): number {
+  if (type === 'income') return amount;
+  if (type === 'expense') return -(amount + adminFee);
+  return 0;
+}
+
+function getGoalBalanceDelta(
+  type: Transaction['type'],
+  amount: number,
+  isSavingsGoalLinked: boolean
+): number {
+  if (type === 'savings_allocate') return amount;
+  if (type === 'savings_release') return -amount;
+  if (type === 'expense' && isSavingsGoalLinked) return amount;
+  return 0;
 }
 
 async function commitBatchedOps(
@@ -492,62 +540,171 @@ export async function createTransactionDoc(
 ): Promise<string> {
   const txId = generateSafeId('tx');
   const path = `users/${uid}/transactions/${txId}`;
-  const safeAmount = Math.max(1, Math.round(txInput.amount));
-  const safeFee = Math.max(0, Math.round(txInput.adminFee || 0));
-
-  if (wallet && txInput.type === 'expense') {
-    const nextBalance = Math.round(wallet.balance - (safeAmount + safeFee));
-    if (nextBalance < 0) {
-      throw new Error(
-        `Saldo wallet "${wallet.name}" tidak mencukupi. Saldo tidak boleh minus.`
-      );
-    }
+  const amountCheck = validateSavingsNominal(txInput.amount, { label: 'Nominal transaksi' });
+  if (!amountCheck.valid) {
+    throw new DomainValidationError(amountCheck.error || 'Nominal transaksi tidak valid.');
   }
+  const safeAmount = amountCheck.sanitized;
+  const safeFee = Math.max(0, Math.min(1_000_000_000, Math.round(txInput.adminFee || 0)));
+  const cleanWalletId = clampString(txInput.walletId, 128);
+  const cleanCategoryId = clampString(txInput.categoryId, 128);
+  const targetGoalId =
+    txInput.type === 'savings_allocate' ||
+    txInput.type === 'savings_release' ||
+    (txInput.type === 'expense' && Boolean(linkedGoal?.id))
+      ? linkedGoal?.id || cleanCategoryId
+      : '';
 
   try {
-    const batch = writeBatch(db);
+    await runTransaction(db, async (trx) => {
+      const txRef = doc(db, `users/${uid}/transactions`, txId);
+      const walletRef = cleanWalletId ? doc(db, `users/${uid}/wallets`, cleanWalletId) : null;
+      const goalRef = targetGoalId ? doc(db, `users/${uid}/savingsGoals`, targetGoalId) : null;
+      const userRef = doc(db, 'users', uid);
+      const slot1Ref = doc(db, `users/${uid}/savingsSlots`, 'slot_1');
+      const slot2Ref = doc(db, `users/${uid}/savingsSlots`, 'slot_2');
 
-    batch.set(doc(db, `users/${uid}/transactions`, txId), {
-      ownerId: uid,
-      type: txInput.type,
-      amount: safeAmount,
-      adminFee: safeFee,
-      walletId: clampString(txInput.walletId, 128),
-      toWalletId: clampString(txInput.toWalletId, 128),
-      categoryId: clampString(txInput.categoryId, 128),
-      categoryName: clampString(txInput.categoryName, 60),
-      title: clampString(txInput.title, 120) || 'Transaksi',
-      date: clampString(txInput.date, 20),
-      time: clampString(txInput.time, 10),
-      personName: clampString(txInput.personName, 100),
-      place: clampString(txInput.place, 100),
-      needOrWant: txInput.needOrWant,
-      linkedLoanId: '',
-      note: clampString(txInput.note, 500),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      const [walletSnap, goalSnap, userSnap, slot1Snap, slot2Snap] = await Promise.all([
+        walletRef ? trx.get(walletRef) : Promise.resolve(null),
+        goalRef ? trx.get(goalRef) : Promise.resolve(null),
+        goalRef && txInput.type === 'savings_release' ? trx.get(userRef) : Promise.resolve(null),
+        goalRef && txInput.type === 'savings_release' ? trx.get(slot1Ref) : Promise.resolve(null),
+        goalRef && txInput.type === 'savings_release' ? trx.get(slot2Ref) : Promise.resolve(null),
+      ]);
+
+      let slot1GoalSnap = null;
+      let slot2GoalSnap = null;
+      if (txInput.type === 'savings_release' && slot1Snap && slot2Snap) {
+        const s1GoalId = slot1Snap.exists() ? String(slot1Snap.data().goalId || '') : '';
+        const s2GoalId = slot2Snap.exists() ? String(slot2Snap.data().goalId || '') : '';
+        [slot1GoalSnap, slot2GoalSnap] = await Promise.all([
+          s1GoalId && s1GoalId !== targetGoalId
+            ? trx.get(doc(db, `users/${uid}/savingsGoals`, s1GoalId))
+            : Promise.resolve(null),
+          s2GoalId && s2GoalId !== targetGoalId
+            ? trx.get(doc(db, `users/${uid}/savingsGoals`, s2GoalId))
+            : Promise.resolve(null),
+        ]);
+      }
+
+      if (walletRef) {
+        if (!walletSnap || !walletSnap.exists()) {
+          throw new DomainValidationError('Wallet sumber tidak ditemukan atau telah dihapus.');
+        }
+        const liveBalance = Math.round(Number(walletSnap.data().balance) || 0);
+        const walletLabel = String(walletSnap.data().name || wallet?.name || 'Wallet');
+
+        if (txInput.type === 'savings_allocate') {
+          if (liveBalance < safeAmount) {
+            throw new DomainValidationError(
+              `Saldo wallet "${walletLabel}" (${formatRupiah(liveBalance)}) tidak mencukupi untuk alokasi ${formatRupiah(safeAmount)}.`
+            );
+          }
+        } else {
+          const cashDelta = getWalletCashDelta(txInput.type, safeAmount, safeFee);
+          const nextBalance = Math.round(liveBalance + cashDelta);
+          if (nextBalance < 0) {
+            throw new DomainValidationError(
+              `Saldo wallet "${walletLabel}" tidak mencukupi. Saldo tidak boleh minus.`
+            );
+          }
+          if (nextBalance > MAX_KASBON_NOMINAL) {
+            throw new DomainValidationError('Saldo wallet melebihi batas maksimal yang diizinkan.');
+          }
+          if (cashDelta !== 0) {
+            trx.update(walletRef, {
+              balance: nextBalance,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+
+      if (goalRef) {
+        if (!goalSnap || !goalSnap.exists()) {
+          throw new DomainValidationError('Goal tabungan tidak ditemukan atau telah dihapus.');
+        }
+        const gData = goalSnap.data() as SavingsGoal;
+        const liveCurrent = Math.max(0, Math.round(Number(gData.currentAmount) || 0));
+        const liveTarget = Math.max(1, Math.round(Number(gData.targetAmount) || 1));
+        const goalDelta = getGoalBalanceDelta(txInput.type, safeAmount, true);
+        const nextSaved = Math.round(liveCurrent + goalDelta);
+
+        if (nextSaved < 0) {
+          throw new DomainValidationError(
+            `Nominal pelepasan melebihi alokasi goal "${gData.title}" (${formatRupiah(liveCurrent)}).`
+          );
+        }
+        if (nextSaved > MAX_KASBON_NOMINAL) {
+          throw new DomainValidationError('Saldo terkumpul goal melebihi batas maksimal.');
+        }
+
+        const nextStatus: SavingsGoal['status'] = nextSaved >= liveTarget ? 'completed' : 'active';
+
+        // If a Free user releases funds from a completed goal (reactivating it), verify/claim an active slot
+        if (
+          txInput.type === 'savings_release' &&
+          gData.status === 'completed' &&
+          nextStatus === 'active'
+        ) {
+          const isPro = resolveUserProEligibilityFromData(userSnap?.data());
+          if (!isPro) {
+            const s1GoalId = slot1Snap?.exists() ? String(slot1Snap.data().goalId || '') : '';
+            const s2GoalId = slot2Snap?.exists() ? String(slot2Snap.data().goalId || '') : '';
+            const alreadyInSlot = s1GoalId === targetGoalId || s2GoalId === targetGoalId;
+            if (!alreadyInSlot) {
+              const s1Free =
+                !s1GoalId ||
+                !slot1GoalSnap?.exists() ||
+                slot1GoalSnap.data()?.status === 'completed';
+              const s2Free =
+                !s2GoalId ||
+                !slot2GoalSnap?.exists() ||
+                slot2GoalSnap.data()?.status === 'completed';
+              if (s1Free) {
+                trx.set(slot1Ref, { ownerId: uid, goalId: targetGoalId, updatedAt: serverTimestamp() });
+              } else if (s2Free) {
+                trx.set(slot2Ref, { ownerId: uid, goalId: targetGoalId, updatedAt: serverTimestamp() });
+              } else {
+                throw new DomainValidationError(
+                  `Kuota Paket Starter maksimal ${FREE_PLAN_LIMITS.maxActiveSavingsGoals} goal aktif terpenuhi. Goal yang sudah selesai tidak dapat diaktifkan kembali sebelum slot tersedia.`
+                );
+              }
+            }
+          }
+        }
+
+        trx.update(goalRef, {
+          currentAmount: nextSaved,
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      trx.set(txRef, {
+        ownerId: uid,
+        type: txInput.type,
+        amount: safeAmount,
+        adminFee: safeFee,
+        walletId: cleanWalletId,
+        toWalletId: clampString(txInput.toWalletId, 128),
+        categoryId: cleanCategoryId,
+        categoryName: clampString(txInput.categoryName, 60),
+        title: clampString(txInput.title, 120) || 'Transaksi',
+        date: clampString(txInput.date, 20),
+        time: clampString(txInput.time, 10),
+        personName: clampString(txInput.personName, 100),
+        place: clampString(txInput.place, 100),
+        needOrWant: txInput.needOrWant,
+        linkedLoanId: '',
+        note: clampString(txInput.note, 500),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     });
-
-    if (wallet && (txInput.type === 'expense' || txInput.type === 'income')) {
-      const delta = txInput.type === 'income' ? safeAmount : -(safeAmount + safeFee);
-      batch.update(doc(db, `users/${uid}/wallets`, wallet.id), {
-        balance: Math.round(wallet.balance + delta),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    if (linkedGoal && txInput.type === 'expense') {
-      const nextSaved = Math.max(0, Math.round(linkedGoal.currentAmount + safeAmount));
-      batch.update(doc(db, `users/${uid}/savingsGoals`, linkedGoal.id), {
-        currentAmount: nextSaved,
-        status: nextSaved >= linkedGoal.targetAmount ? 'completed' : 'active',
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    await batch.commit();
     return txId;
   } catch (error) {
+    if (error instanceof DomainValidationError) throw error;
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -560,130 +717,226 @@ export async function updateTransactionDoc(
   savingsGoals: SavingsGoal[] = []
 ): Promise<void> {
   const path = `users/${uid}/transactions/${oldTx.id}`;
-  const safeAmount = Math.max(1, Math.round(txInput.amount));
-  const safeFee = Math.max(0, Math.round(txInput.adminFee || 0));
-
-  const oldWallet = wallets.find((w) => w.id === oldTx.walletId);
-  const newWallet = wallets.find((w) => w.id === txInput.walletId);
-  const oldDelta =
-    oldTx.type === 'income' ? oldTx.amount : -(oldTx.amount + (oldTx.adminFee || 0));
-  const newDelta = txInput.type === 'income' ? safeAmount : -(safeAmount + safeFee);
-
-  if (
-    (oldTx.type === 'expense' || oldTx.type === 'income') &&
-    (txInput.type === 'expense' || txInput.type === 'income')
-  ) {
-    if (oldWallet && newWallet && oldWallet.id === newWallet.id) {
-      if (Math.round(oldWallet.balance + (newDelta - oldDelta)) < 0) {
-        throw new Error(
-          `Saldo wallet "${oldWallet.name}" tidak mencukupi. Saldo tidak boleh minus.`
-        );
-      }
-    } else {
-      if (oldWallet && Math.round(oldWallet.balance - oldDelta) < 0) {
-        throw new Error(
-          `Perubahan transaksi akan membuat saldo wallet "${oldWallet.name}" menjadi minus.`
-        );
-      }
-      if (newWallet && Math.round(newWallet.balance + newDelta) < 0) {
-        throw new Error(
-          `Saldo wallet "${newWallet.name}" tidak mencukupi. Saldo tidak boleh minus.`
-        );
-      }
-    }
+  const amountCheck = validateSavingsNominal(txInput.amount, { label: 'Nominal transaksi' });
+  if (!amountCheck.valid) {
+    throw new DomainValidationError(amountCheck.error || 'Nominal transaksi tidak valid.');
   }
+  const safeAmount = amountCheck.sanitized;
+  const safeFee = Math.max(0, Math.min(1_000_000_000, Math.round(txInput.adminFee || 0)));
+  const newWalletId = clampString(txInput.walletId, 128);
+  const newCategoryId = clampString(txInput.categoryId, 128);
+
+  const knownGoalIds = new Set(savingsGoals.map((g) => g.id));
 
   try {
-    const batch = writeBatch(db);
+    await runTransaction(db, async (trx) => {
+      const txRef = doc(db, `users/${uid}/transactions`, oldTx.id);
+      const txSnap = await trx.get(txRef);
+      if (!txSnap.exists()) {
+        throw new DomainValidationError('Transaksi tidak ditemukan atau telah dihapus.');
+      }
+      const liveOld = { ...(txSnap.data() as Transaction), id: oldTx.id };
 
-    batch.update(doc(db, `users/${uid}/transactions`, oldTx.id), {
-      type: txInput.type,
-      amount: safeAmount,
-      adminFee: safeFee,
-      walletId: clampString(txInput.walletId, 128),
-      toWalletId: clampString(txInput.toWalletId, 128),
-      categoryId: clampString(txInput.categoryId, 128),
-      categoryName: clampString(txInput.categoryName, 60),
-      title: clampString(txInput.title, 120) || 'Transaksi',
-      date: clampString(txInput.date, 20),
-      time: clampString(txInput.time, 10),
-      personName: clampString(txInput.personName, 100),
-      place: clampString(txInput.place, 100),
-      needOrWant: txInput.needOrWant,
-      linkedLoanId: '',
-      note: clampString(txInput.note, 500),
-      updatedAt: serverTimestamp(),
-    });
+      const oldWalletId = String(liveOld.walletId || '');
+      const oldWalletRef = oldWalletId ? doc(db, `users/${uid}/wallets`, oldWalletId) : null;
+      const newWalletRef =
+        newWalletId && newWalletId !== oldWalletId
+          ? doc(db, `users/${uid}/wallets`, newWalletId)
+          : oldWalletRef;
 
-    if (
-      (oldTx.type === 'expense' || oldTx.type === 'income') &&
-      (txInput.type === 'expense' || txInput.type === 'income')
-    ) {
-      if (oldWallet && newWallet && oldWallet.id === newWallet.id) {
-        const diff = newDelta - oldDelta;
-        if (diff !== 0) {
-          batch.update(doc(db, `users/${uid}/wallets`, oldWallet.id), {
-            balance: Math.round(oldWallet.balance + diff),
-            updatedAt: serverTimestamp(),
-          });
+      const oldWasGoalLinked =
+        liveOld.type === 'savings_allocate' ||
+        liveOld.type === 'savings_release' ||
+        isLegacySavingsExpenseTransaction(liveOld, savingsGoals);
+      const oldGoalId = oldWasGoalLinked ? String(liveOld.categoryId || '') : '';
+
+      const newIsGoalLinked =
+        txInput.type === 'savings_allocate' ||
+        txInput.type === 'savings_release' ||
+        (txInput.type === 'expense' &&
+          Boolean(newCategoryId) &&
+          knownGoalIds.has(newCategoryId));
+      const newGoalId = newIsGoalLinked ? newCategoryId : '';
+
+      const oldGoalRef = oldGoalId ? doc(db, `users/${uid}/savingsGoals`, oldGoalId) : null;
+      const newGoalRef =
+        newGoalId && newGoalId !== oldGoalId
+          ? doc(db, `users/${uid}/savingsGoals`, newGoalId)
+          : oldGoalRef;
+
+      const [oldWalletSnap, newWalletSnap, oldGoalSnap, newGoalSnap] = await Promise.all([
+        oldWalletRef ? trx.get(oldWalletRef) : Promise.resolve(null),
+        newWalletRef && newWalletRef !== oldWalletRef
+          ? trx.get(newWalletRef)
+          : Promise.resolve(null),
+        oldGoalRef ? trx.get(oldGoalRef) : Promise.resolve(null),
+        newGoalRef && newGoalRef !== oldGoalRef ? trx.get(newGoalRef) : Promise.resolve(null),
+      ]);
+
+      const resolvedNewWalletSnap =
+        newWalletRef === oldWalletRef ? oldWalletSnap : newWalletSnap;
+      const resolvedNewGoalSnap =
+        newGoalRef === oldGoalRef ? oldGoalSnap : newGoalSnap;
+
+      const oldCashDelta = getWalletCashDelta(
+        liveOld.type,
+        Math.round(Number(liveOld.amount) || 0),
+        Math.round(Number(liveOld.adminFee) || 0)
+      );
+      const newCashDelta = getWalletCashDelta(txInput.type, safeAmount, safeFee);
+
+      if (oldWalletRef && newWalletRef && oldWalletId === newWalletId) {
+        if (oldCashDelta !== 0 || newCashDelta !== 0 || txInput.type === 'savings_allocate') {
+          if (!oldWalletSnap || !oldWalletSnap.exists()) {
+            throw new DomainValidationError('Wallet sumber tidak ditemukan.');
+          }
+          const liveBal = Math.round(Number(oldWalletSnap.data().balance) || 0);
+          const wName = String(
+            oldWalletSnap.data().name ||
+              wallets.find((w) => w.id === oldWalletId)?.name ||
+              'Wallet'
+          );
+          if (txInput.type === 'savings_allocate' && liveBal < safeAmount) {
+            throw new DomainValidationError(
+              `Saldo wallet "${wName}" (${formatRupiah(liveBal)}) tidak mencukupi untuk alokasi ini.`
+            );
+          }
+          const nextBal = Math.round(liveBal + (newCashDelta - oldCashDelta));
+          if (nextBal < 0) {
+            throw new DomainValidationError(
+              `Saldo wallet "${wName}" tidak mencukupi. Saldo tidak boleh minus.`
+            );
+          }
+          if (nextBal > MAX_KASBON_NOMINAL) {
+            throw new DomainValidationError('Saldo wallet melebihi batas maksimal.');
+          }
+          if (newCashDelta !== oldCashDelta) {
+            trx.update(oldWalletRef, { balance: nextBal, updatedAt: serverTimestamp() });
+          }
         }
       } else {
-        if (oldWallet) {
-          batch.update(doc(db, `users/${uid}/wallets`, oldWallet.id), {
-            balance: Math.round(oldWallet.balance - oldDelta),
+        if (oldWalletRef && oldCashDelta !== 0 && oldWalletSnap?.exists()) {
+          const liveOldBal = Math.round(Number(oldWalletSnap.data().balance) || 0);
+          const nextOldBal = Math.round(liveOldBal - oldCashDelta);
+          if (nextOldBal < 0) {
+            throw new DomainValidationError(
+              `Perubahan transaksi akan membuat saldo wallet "${oldWalletSnap.data().name}" menjadi minus.`
+            );
+          }
+          trx.update(oldWalletRef, { balance: nextOldBal, updatedAt: serverTimestamp() });
+        }
+        if (newWalletRef) {
+          if (!resolvedNewWalletSnap || !resolvedNewWalletSnap.exists()) {
+            throw new DomainValidationError('Wallet tujuan tidak ditemukan.');
+          }
+          const liveNewBal = Math.round(Number(resolvedNewWalletSnap.data().balance) || 0);
+          const newWName = String(resolvedNewWalletSnap.data().name || 'Wallet');
+          if (txInput.type === 'savings_allocate' && liveNewBal < safeAmount) {
+            throw new DomainValidationError(
+              `Saldo wallet "${newWName}" (${formatRupiah(liveNewBal)}) tidak mencukupi untuk alokasi ini.`
+            );
+          }
+          if (newCashDelta !== 0) {
+            const nextNewBal = Math.round(liveNewBal + newCashDelta);
+            if (nextNewBal < 0) {
+              throw new DomainValidationError(
+                `Saldo wallet "${newWName}" tidak mencukupi. Saldo tidak boleh minus.`
+              );
+            }
+            if (nextNewBal > MAX_KASBON_NOMINAL) {
+              throw new DomainValidationError('Saldo wallet melebihi batas maksimal.');
+            }
+            trx.update(newWalletRef, { balance: nextNewBal, updatedAt: serverTimestamp() });
+          }
+        }
+      }
+
+      const oldGoalDelta = getGoalBalanceDelta(
+        liveOld.type,
+        Math.round(Number(liveOld.amount) || 0),
+        oldWasGoalLinked
+      );
+      const newGoalDelta = getGoalBalanceDelta(txInput.type, safeAmount, newIsGoalLinked);
+
+      if (oldGoalRef && newGoalRef && oldGoalId === newGoalId) {
+        if (oldGoalSnap?.exists()) {
+          const gData = oldGoalSnap.data() as SavingsGoal;
+          const diff = newGoalDelta - oldGoalDelta;
+          if (diff !== 0) {
+            const nextSaved = Math.round((Number(gData.currentAmount) || 0) + diff);
+            if (nextSaved < 0) {
+              throw new DomainValidationError(
+                `Perubahan membuat saldo goal "${gData.title}" menjadi negatif.`
+              );
+            }
+            if (nextSaved > MAX_KASBON_NOMINAL) {
+              throw new DomainValidationError('Saldo terkumpul goal melebihi batas maksimal.');
+            }
+            trx.update(oldGoalRef, {
+              currentAmount: nextSaved,
+              status: nextSaved >= gData.targetAmount ? 'completed' : 'active',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } else {
+        if (oldGoalRef && oldGoalDelta !== 0 && oldGoalSnap?.exists()) {
+          const gData = oldGoalSnap.data() as SavingsGoal;
+          const nextSaved = Math.round((Number(gData.currentAmount) || 0) - oldGoalDelta);
+          if (nextSaved < 0) {
+            throw new DomainValidationError(
+              `Perubahan dibatalkan karena saldo goal "${gData.title}" tidak mencukupi.`
+            );
+          }
+          trx.update(oldGoalRef, {
+            currentAmount: nextSaved,
+            status: nextSaved >= gData.targetAmount ? 'completed' : 'active',
             updatedAt: serverTimestamp(),
           });
         }
-        if (newWallet) {
-          batch.update(doc(db, `users/${uid}/wallets`, newWallet.id), {
-            balance: Math.round(newWallet.balance + newDelta),
+        if (newGoalRef && newGoalDelta !== 0) {
+          if (!resolvedNewGoalSnap || !resolvedNewGoalSnap.exists()) {
+            throw new DomainValidationError('Goal tabungan target tidak ditemukan.');
+          }
+          const gData = resolvedNewGoalSnap.data() as SavingsGoal;
+          const nextSaved = Math.round((Number(gData.currentAmount) || 0) + newGoalDelta);
+          if (nextSaved < 0) {
+            throw new DomainValidationError(
+              `Saldo goal "${gData.title}" tidak mencukupi untuk pengurangan ini.`
+            );
+          }
+          if (nextSaved > MAX_KASBON_NOMINAL) {
+            throw new DomainValidationError('Saldo terkumpul goal melebihi batas maksimal.');
+          }
+          trx.update(newGoalRef, {
+            currentAmount: nextSaved,
+            status: nextSaved >= gData.targetAmount ? 'completed' : 'active',
             updatedAt: serverTimestamp(),
           });
         }
       }
-    }
 
-    // Sync linked NabungYuk!! savings goal balance if changed
-    const oldGoal =
-      oldTx.type === 'expense'
-        ? savingsGoals.find((g) => g.id === oldTx.categoryId)
-        : undefined;
-    const newGoal =
-      txInput.type === 'expense'
-        ? savingsGoals.find((g) => g.id === txInput.categoryId)
-        : undefined;
-
-    if (oldGoal && newGoal && oldGoal.id === newGoal.id) {
-      const diff = safeAmount - oldTx.amount;
-      if (diff !== 0) {
-        const nextSaved = Math.max(0, Math.round(oldGoal.currentAmount + diff));
-        batch.update(doc(db, `users/${uid}/savingsGoals`, oldGoal.id), {
-          currentAmount: nextSaved,
-          status: nextSaved >= oldGoal.targetAmount ? 'completed' : 'active',
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } else {
-      if (oldGoal) {
-        const reverted = Math.max(0, Math.round(oldGoal.currentAmount - oldTx.amount));
-        batch.update(doc(db, `users/${uid}/savingsGoals`, oldGoal.id), {
-          currentAmount: reverted,
-          status: reverted >= oldGoal.targetAmount ? 'completed' : 'active',
-          updatedAt: serverTimestamp(),
-        });
-      }
-      if (newGoal) {
-        const added = Math.max(0, Math.round(newGoal.currentAmount + safeAmount));
-        batch.update(doc(db, `users/${uid}/savingsGoals`, newGoal.id), {
-          currentAmount: added,
-          status: added >= newGoal.targetAmount ? 'completed' : 'active',
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-
-    await batch.commit();
+      trx.update(txRef, {
+        type: txInput.type,
+        amount: safeAmount,
+        adminFee: safeFee,
+        walletId: newWalletId,
+        toWalletId: clampString(txInput.toWalletId, 128),
+        categoryId: newCategoryId,
+        categoryName: clampString(txInput.categoryName, 60),
+        title: clampString(txInput.title, 120) || 'Transaksi',
+        date: clampString(txInput.date, 20),
+        time: clampString(txInput.time, 10),
+        personName: clampString(txInput.personName, 100),
+        place: clampString(txInput.place, 100),
+        needOrWant: txInput.needOrWant,
+        linkedLoanId: '',
+        note: clampString(txInput.note, 500),
+        updatedAt: serverTimestamp(),
+      });
+    });
   } catch (error) {
+    if (error instanceof DomainValidationError) throw error;
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -695,44 +948,128 @@ export async function deleteTransactionDoc(
   savingsGoals: SavingsGoal[] = []
 ): Promise<void> {
   const path = `users/${uid}/transactions/${tx.id}`;
-  const wallet =
-    tx.type === 'expense' || tx.type === 'income'
-      ? wallets.find((w) => w.id === tx.walletId)
-      : undefined;
-  const revert = tx.type === 'income' ? -tx.amount : tx.amount + (tx.adminFee || 0);
-  if (wallet && Math.round(wallet.balance + revert) < 0) {
-    throw new Error(
-      `Transaksi ini tidak dapat dihapus karena akan membuat saldo wallet "${wallet.name}" menjadi minus.`
-    );
-  }
 
   try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, `users/${uid}/transactions`, tx.id));
+    await runTransaction(db, async (trx) => {
+      const txRef = doc(db, `users/${uid}/transactions`, tx.id);
+      const txSnap = await trx.get(txRef);
+      if (!txSnap.exists()) {
+        return;
+      }
+      const liveTx = { ...(txSnap.data() as Transaction), id: tx.id };
+      const liveAmount = Math.round(Number(liveTx.amount) || 0);
+      const liveFee = Math.round(Number(liveTx.adminFee) || 0);
 
-    if (wallet && (tx.type === 'expense' || tx.type === 'income')) {
-      batch.update(doc(db, `users/${uid}/wallets`, wallet.id), {
-        balance: Math.round(wallet.balance + revert),
-        updatedAt: serverTimestamp(),
-      });
-    }
+      const cashDelta = getWalletCashDelta(liveTx.type, liveAmount, liveFee);
+      const walletRef =
+        cashDelta !== 0 && liveTx.walletId
+          ? doc(db, `users/${uid}/wallets`, liveTx.walletId)
+          : null;
 
-    if (tx.type === 'expense' && tx.categoryId) {
-      const linkedGoal = savingsGoals.find((g) => g.id === tx.categoryId);
-      if (linkedGoal) {
-        const reverted = Math.max(0, Math.round(linkedGoal.currentAmount - tx.amount));
-        batch.update(doc(db, `users/${uid}/savingsGoals`, linkedGoal.id), {
-          currentAmount: reverted,
-          status: reverted >= linkedGoal.targetAmount ? 'completed' : 'active',
+      const isGoalLinked =
+        liveTx.type === 'savings_allocate' ||
+        liveTx.type === 'savings_release' ||
+        liveTx.type === 'savings_adjust' ||
+        isLegacySavingsExpenseTransaction(liveTx, savingsGoals);
+      const goalRef =
+        isGoalLinked && liveTx.categoryId
+          ? doc(db, `users/${uid}/savingsGoals`, liveTx.categoryId)
+          : null;
+
+      const [walletSnap, goalSnap] = await Promise.all([
+        walletRef ? trx.get(walletRef) : Promise.resolve(null),
+        goalRef ? trx.get(goalRef) : Promise.resolve(null),
+      ]);
+
+      if (walletRef && walletSnap?.exists()) {
+        const liveBal = Math.round(Number(walletSnap.data().balance) || 0);
+        const revert = -cashDelta;
+        const nextBal = Math.round(liveBal + revert);
+        if (nextBal < 0) {
+          const wName = String(
+            walletSnap.data().name ||
+              wallets.find((w) => w.id === liveTx.walletId)?.name ||
+              'Wallet'
+          );
+          throw new DomainValidationError(
+            `Transaksi ini tidak dapat dihapus karena akan membuat saldo wallet "${wName}" menjadi minus.`
+          );
+        }
+        trx.update(walletRef, {
+          balance: nextBal,
           updatedAt: serverTimestamp(),
         });
       }
-    }
 
-    await batch.commit();
+      if (goalRef && goalSnap?.exists()) {
+        const gData = goalSnap.data() as SavingsGoal;
+        let goalDelta = getGoalBalanceDelta(liveTx.type, liveAmount, true);
+        if (liveTx.type === 'savings_adjust') {
+          const dirDown =
+            String(liveTx.place || '').toLowerCase() === 'adjust_down' ||
+            String(liveTx.title || '').includes('(-)');
+          goalDelta = dirDown ? -liveAmount : liveAmount;
+        }
+        const reverted = Math.round((Number(gData.currentAmount) || 0) - goalDelta);
+        if (reverted < 0) {
+          throw new DomainValidationError(
+            `Catatan tidak dapat dihapus karena saldo goal "${gData.title}" sudah dilepas/berubah.`
+          );
+        }
+        trx.update(goalRef, {
+          currentAmount: reverted,
+          status: reverted >= gData.targetAmount ? 'completed' : 'active',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      trx.delete(txRef);
+    });
   } catch (error) {
+    if (error instanceof DomainValidationError) throw error;
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function releaseSavingsGoalDoc(
+  uid: string,
+  params: {
+    goal: SavingsGoal;
+    walletId: string;
+    amount: number;
+    date: string;
+    note?: string;
+  }
+): Promise<string> {
+  const { goal, walletId, amount, date, note } = params;
+  const check = validateSavingsNominal(amount, { label: 'Nominal penarikan' });
+  if (!check.valid) {
+    throw new DomainValidationError(check.error || 'Nominal penarikan tidak valid.');
+  }
+  const titleLabel = `Pelepasan Dana · ${goal.title}`.slice(0, 120);
+  const categoryLabel = `NabungYuk!! · ${goal.title}`.slice(0, 60);
+  return createTransactionDoc(
+    uid,
+    {
+      type: 'savings_release',
+      amount: check.sanitized,
+      adminFee: 0,
+      walletId: clampString(walletId, 128),
+      toWalletId: '',
+      categoryId: goal.id,
+      categoryName: categoryLabel,
+      title: titleLabel,
+      date: clampString(date, 20) || getTodayIsoDate(),
+      time: '',
+      personName: '',
+      place: '',
+      needOrWant: 'none',
+      linkedLoanId: '',
+      note: clampString(note || 'Dana dilepas ke saldo bebas wallet', 500),
+    },
+    undefined,
+    goal
+  );
 }
 
 export async function createWalletDoc(
@@ -1031,23 +1368,101 @@ export async function createSavingsGoalDoc(
 ): Promise<string> {
   const goalId = generateSafeId('goal');
   const path = `users/${uid}/savingsGoals/${goalId}`;
+
+  const targetCheck = validateSavingsNominal(goalInput.targetAmount, { label: 'Target nominal' });
+  if (!targetCheck.valid) {
+    throw new DomainValidationError(targetCheck.error || 'Target nominal tabungan tidak valid.');
+  }
+  const currentCheck = validateSavingsNominal(goalInput.currentAmount || 0, {
+    allowZero: true,
+    label: 'Saldo terkumpul awal',
+  });
+  if (!currentCheck.valid) {
+    throw new DomainValidationError(currentCheck.error || 'Saldo awal tabungan tidak valid.');
+  }
+  const safeTarget = targetCheck.sanitized;
+  const safeCurrent = currentCheck.sanitized;
+  const cleanTargetDate = clampString(goalInput.targetDate, 20);
+  if (cleanTargetDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanTargetDate)) {
+    throw new DomainValidationError('Format tanggal target harus YYYY-MM-DD.');
+  }
+  const status: SavingsGoal['status'] = safeCurrent >= safeTarget ? 'completed' : 'active';
+
   try {
-    const safeTarget = Math.max(1, Math.round(goalInput.targetAmount || 1));
-    const safeCurrent = Math.max(0, Math.round(goalInput.currentAmount || 0));
-    await setDoc(doc(db, `users/${uid}/savingsGoals`, goalId), {
-      ownerId: uid,
-      title: clampString(goalInput.title, 80) || 'Target Tabungan',
-      description: clampString(goalInput.description, 300),
-      targetAmount: safeTarget,
-      currentAmount: safeCurrent,
-      targetDate: clampString(goalInput.targetDate, 20),
-      colorTheme: goalInput.colorTheme,
-      status: safeCurrent >= safeTarget ? 'completed' : 'active',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+    // Pre-read active goals outside transaction to detect any legacy active goals not yet bound to slots
+    const existingGoalsSnap = await getDocs(
+      query(collection(db, `users/${uid}/savingsGoals`), where('ownerId', '==', uid))
+    );
+    const activeLegacyGoalIds = existingGoalsSnap.docs
+      .filter((d) => {
+        const g = d.data() as SavingsGoal;
+        const amt = Math.max(0, Math.round(Number(g.currentAmount) || 0));
+        const tgt = Math.max(1, Math.round(Number(g.targetAmount) || 1));
+        return g.status === 'active' || amt < tgt;
+      })
+      .map((d) => d.id);
+
+    await runTransaction(db, async (trx) => {
+      const userRef = doc(db, 'users', uid);
+      const goalRef = doc(db, `users/${uid}/savingsGoals`, goalId);
+      const slot1Ref = doc(db, `users/${uid}/savingsSlots`, 'slot_1');
+      const slot2Ref = doc(db, `users/${uid}/savingsSlots`, 'slot_2');
+
+      const [userSnap, slot1Snap, slot2Snap] = await Promise.all([
+        trx.get(userRef),
+        trx.get(slot1Ref),
+        trx.get(slot2Ref),
+      ]);
+
+      const s1GoalId = slot1Snap.exists() ? String(slot1Snap.data().goalId || '') : '';
+      const s2GoalId = slot2Snap.exists() ? String(slot2Snap.data().goalId || '') : '';
+      const [slot1GoalSnap, slot2GoalSnap] = await Promise.all([
+        s1GoalId ? trx.get(doc(db, `users/${uid}/savingsGoals`, s1GoalId)) : Promise.resolve(null),
+        s2GoalId ? trx.get(doc(db, `users/${uid}/savingsGoals`, s2GoalId)) : Promise.resolve(null),
+      ]);
+
+      const isPro = resolveUserProEligibilityFromData(userSnap.data());
+
+      if (!isPro && status === 'active') {
+        if (activeLegacyGoalIds.length >= FREE_PLAN_LIMITS.maxActiveSavingsGoals) {
+          throw new DomainValidationError(
+            `Kuota Paket Starter maksimal ${FREE_PLAN_LIMITS.maxActiveSavingsGoals} target tabungan aktif terpenuhi. Upgrade ke CENDANA Pro untuk menambah goal tanpa batas.`
+          );
+        }
+
+        const s1Free =
+          !s1GoalId || !slot1GoalSnap?.exists() || slot1GoalSnap.data()?.status === 'completed';
+        const s2Free =
+          !s2GoalId || !slot2GoalSnap?.exists() || slot2GoalSnap.data()?.status === 'completed';
+
+        if (s1Free) {
+          trx.set(slot1Ref, { ownerId: uid, goalId, updatedAt: serverTimestamp() });
+        } else if (s2Free) {
+          trx.set(slot2Ref, { ownerId: uid, goalId, updatedAt: serverTimestamp() });
+        } else {
+          throw new DomainValidationError(
+            `Kuota Paket Starter maksimal ${FREE_PLAN_LIMITS.maxActiveSavingsGoals} target tabungan aktif terpenuhi.`
+          );
+        }
+      }
+
+      trx.set(goalRef, {
+        ownerId: uid,
+        title: clampString(goalInput.title, 80) || 'Target Tabungan',
+        description: clampString(goalInput.description, 300),
+        targetAmount: safeTarget,
+        currentAmount: safeCurrent,
+        targetDate: cleanTargetDate,
+        colorTheme: goalInput.colorTheme,
+        status,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     });
+
     return goalId;
   } catch (error) {
+    if (error instanceof DomainValidationError) throw error;
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -1062,32 +1477,225 @@ export async function updateSavingsGoalDoc(
     currentAmount: number;
     targetDate: string;
     colorTheme: SavingsGoal['colorTheme'];
+    defaultWalletId?: string;
+    adjustmentNote?: string;
   }
 ): Promise<void> {
   const path = `users/${uid}/savingsGoals/${goalId}`;
+  const targetCheck = validateSavingsNominal(updates.targetAmount, { label: 'Target nominal' });
+  if (!targetCheck.valid) {
+    throw new DomainValidationError(targetCheck.error || 'Target nominal tidak valid.');
+  }
+  const currentCheck = validateSavingsNominal(updates.currentAmount, {
+    allowZero: true,
+    label: 'Saldo terkumpul',
+  });
+  if (!currentCheck.valid) {
+    throw new DomainValidationError(currentCheck.error || 'Saldo terkumpul tidak valid.');
+  }
+  const safeTarget = targetCheck.sanitized;
+  const safeCurrent = currentCheck.sanitized;
+  const cleanTargetDate = clampString(updates.targetDate, 20);
+  if (cleanTargetDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanTargetDate)) {
+    throw new DomainValidationError('Format tanggal target harus YYYY-MM-DD.');
+  }
+  const safeTitle = clampString(updates.title, 80) || 'Target Tabungan';
+  const nextStatus: SavingsGoal['status'] = safeCurrent >= safeTarget ? 'completed' : 'active';
+
   try {
-    const safeTarget = Math.max(1, Math.round(updates.targetAmount || 1));
-    const safeCurrent = Math.max(0, Math.round(updates.currentAmount || 0));
-    await updateDoc(doc(db, `users/${uid}/savingsGoals`, goalId), {
-      title: clampString(updates.title, 80) || 'Target Tabungan',
-      description: clampString(updates.description, 300),
-      targetAmount: safeTarget,
-      currentAmount: safeCurrent,
-      targetDate: clampString(updates.targetDate, 20),
-      colorTheme: updates.colorTheme,
-      status: safeCurrent >= safeTarget ? 'completed' : 'active',
-      updatedAt: serverTimestamp(),
+    const existingGoalsSnap = await getDocs(
+      query(collection(db, `users/${uid}/savingsGoals`), where('ownerId', '==', uid))
+    );
+    const otherActiveCount = existingGoalsSnap.docs.filter((d) => {
+      if (d.id === goalId) return false;
+      const g = d.data() as SavingsGoal;
+      const amt = Math.max(0, Math.round(Number(g.currentAmount) || 0));
+      const tgt = Math.max(1, Math.round(Number(g.targetAmount) || 1));
+      return g.status === 'active' || amt < tgt;
+    }).length;
+
+    await runTransaction(db, async (trx) => {
+      const userRef = doc(db, 'users', uid);
+      const goalRef = doc(db, `users/${uid}/savingsGoals`, goalId);
+      const slot1Ref = doc(db, `users/${uid}/savingsSlots`, 'slot_1');
+      const slot2Ref = doc(db, `users/${uid}/savingsSlots`, 'slot_2');
+
+      const [goalSnap, userSnap, slot1Snap, slot2Snap] = await Promise.all([
+        trx.get(goalRef),
+        trx.get(userRef),
+        trx.get(slot1Ref),
+        trx.get(slot2Ref),
+      ]);
+
+      if (!goalSnap.exists()) {
+        throw new DomainValidationError('Target tabungan tidak ditemukan atau telah dihapus.');
+      }
+
+      const prevData = goalSnap.data() as SavingsGoal;
+      const livePrevCurrent = Math.max(0, Math.round(Number(prevData.currentAmount) || 0));
+      const s1GoalId = slot1Snap.exists() ? String(slot1Snap.data().goalId || '') : '';
+      const s2GoalId = slot2Snap.exists() ? String(slot2Snap.data().goalId || '') : '';
+
+      const [slot1GoalSnap, slot2GoalSnap] = await Promise.all([
+        s1GoalId && s1GoalId !== goalId
+          ? trx.get(doc(db, `users/${uid}/savingsGoals`, s1GoalId))
+          : Promise.resolve(null),
+        s2GoalId && s2GoalId !== goalId
+          ? trx.get(doc(db, `users/${uid}/savingsGoals`, s2GoalId))
+          : Promise.resolve(null),
+      ]);
+
+      const isPro = resolveUserProEligibilityFromData(userSnap.data());
+
+      if (!isPro && prevData.status === 'completed' && nextStatus === 'active') {
+        if (otherActiveCount >= FREE_PLAN_LIMITS.maxActiveSavingsGoals) {
+          throw new DomainValidationError(
+            `Kuota Paket Starter maksimal ${FREE_PLAN_LIMITS.maxActiveSavingsGoals} goal aktif terpenuhi. Goal ini tidak dapat diaktifkan kembali sebelum slot tersedia.`
+          );
+        }
+        const alreadyInSlot = s1GoalId === goalId || s2GoalId === goalId;
+        if (!alreadyInSlot) {
+          const s1Free =
+            !s1GoalId || !slot1GoalSnap?.exists() || slot1GoalSnap.data()?.status === 'completed';
+          const s2Free =
+            !s2GoalId || !slot2GoalSnap?.exists() || slot2GoalSnap.data()?.status === 'completed';
+          if (s1Free) {
+            trx.set(slot1Ref, { ownerId: uid, goalId, updatedAt: serverTimestamp() });
+          } else if (s2Free) {
+            trx.set(slot2Ref, { ownerId: uid, goalId, updatedAt: serverTimestamp() });
+          } else {
+            throw new DomainValidationError(
+              `Kuota Paket Starter maksimal ${FREE_PLAN_LIMITS.maxActiveSavingsGoals} goal aktif terpenuhi.`
+            );
+          }
+        }
+      } else if (nextStatus === 'completed') {
+        if (s1GoalId === goalId) {
+          trx.set(slot1Ref, { ownerId: uid, goalId: '', updatedAt: serverTimestamp() });
+        }
+        if (s2GoalId === goalId) {
+          trx.set(slot2Ref, { ownerId: uid, goalId: '', updatedAt: serverTimestamp() });
+        }
+      }
+
+      trx.update(goalRef, {
+        title: safeTitle,
+        description: clampString(updates.description, 300),
+        targetAmount: safeTarget,
+        currentAmount: safeCurrent,
+        targetDate: cleanTargetDate,
+        colorTheme: updates.colorTheme,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+
+      // Automatic Adjustment Journal (jurnal penyesuaian) when currentAmount is edited directly
+      if (safeCurrent !== livePrevCurrent) {
+        const delta = safeCurrent - livePrevCurrent;
+        const adjustTxId = generateSafeId('tx');
+        trx.set(doc(db, `users/${uid}/transactions`, adjustTxId), {
+          ownerId: uid,
+          type: 'savings_adjust',
+          amount: Math.abs(delta),
+          adminFee: 0,
+          walletId: clampString(updates.defaultWalletId || '', 128),
+          toWalletId: '',
+          categoryId: goalId,
+          categoryName: `NabungYuk!! · ${safeTitle}`.slice(0, 60),
+          title: delta > 0 ? 'Penyesuaian Saldo (+)' : 'Penyesuaian Saldo (-)',
+          date: getTodayIsoDate(),
+          time: '',
+          personName: '',
+          place: delta > 0 ? 'adjust_up' : 'adjust_down',
+          needOrWant: 'none',
+          linkedLoanId: '',
+          note: clampString(
+            updates.adjustmentNote ||
+              `Jurnal penyesuaian saldo: ${formatRupiah(livePrevCurrent)} -> ${formatRupiah(safeCurrent)}`,
+            500
+          ),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
   } catch (error) {
+    if (error instanceof DomainValidationError) throw error;
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteSavingsGoalDoc(uid: string, goalId: string): Promise<void> {
+export async function deleteSavingsGoalDoc(
+  uid: string,
+  goalId: string,
+  options?: { releaseAndDetach?: boolean; defaultWalletId?: string }
+): Promise<void> {
   const path = `users/${uid}/savingsGoals/${goalId}`;
   try {
-    await deleteDoc(doc(db, `users/${uid}/savingsGoals`, goalId));
+    await runTransaction(db, async (trx) => {
+      const goalRef = doc(db, `users/${uid}/savingsGoals`, goalId);
+      const slot1Ref = doc(db, `users/${uid}/savingsSlots`, 'slot_1');
+      const slot2Ref = doc(db, `users/${uid}/savingsSlots`, 'slot_2');
+
+      const [goalSnap, slot1Snap, slot2Snap] = await Promise.all([
+        trx.get(goalRef),
+        trx.get(slot1Ref),
+        trx.get(slot2Ref),
+      ]);
+
+      if (!goalSnap.exists()) {
+        return;
+      }
+
+      const gData = goalSnap.data() as SavingsGoal;
+      const liveCurrent = Math.max(0, Math.round(Number(gData.currentAmount) || 0));
+
+      if (liveCurrent > 0 && !options?.releaseAndDetach) {
+        throw new DomainValidationError(
+          `Goal "${gData.title}" masih menyimpan alokasi ${formatRupiah(liveCurrent)}. Lepas dana terlebih dahulu atau konfirmasi penghapusan dengan pelepasan saldo.`
+        );
+      }
+
+      if (liveCurrent > 0 && options?.releaseAndDetach) {
+        const releaseTxId = generateSafeId('tx');
+        trx.set(doc(db, `users/${uid}/transactions`, releaseTxId), {
+          ownerId: uid,
+          type: 'savings_release',
+          amount: liveCurrent,
+          adminFee: 0,
+          walletId: clampString(options.defaultWalletId || '', 128),
+          toWalletId: '',
+          categoryId: goalId,
+          categoryName: `NabungYuk!! · ${gData.title}`.slice(0, 60),
+          title: `Pelepasan Dana · Hapus ${gData.title}`.slice(0, 120),
+          date: getTodayIsoDate(),
+          time: '',
+          personName: '',
+          place: '',
+          needOrWant: 'none',
+          linkedLoanId: '',
+          note: clampString(
+            `Otomatis melepas alokasi ${formatRupiah(liveCurrent)} sebelum goal dihapus.`,
+            500
+          ),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const s1GoalId = slot1Snap.exists() ? String(slot1Snap.data().goalId || '') : '';
+      const s2GoalId = slot2Snap.exists() ? String(slot2Snap.data().goalId || '') : '';
+      if (s1GoalId === goalId) {
+        trx.set(slot1Ref, { ownerId: uid, goalId: '', updatedAt: serverTimestamp() });
+      }
+      if (s2GoalId === goalId) {
+        trx.set(slot2Ref, { ownerId: uid, goalId: '', updatedAt: serverTimestamp() });
+      }
+
+      trx.delete(goalRef);
+    });
   } catch (error) {
+    if (error instanceof DomainValidationError) throw error;
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
@@ -1967,6 +2575,17 @@ export async function wipeUserAccountContentsToZeroForFounder(
       }
     }
 
+    // Clean up NabungYuk!! backend quota slot docs too
+    const slotsSnap = await getDocs(
+      query(collection(db, `users/${cleanUid}/savingsSlots`), where('ownerId', '==', cleanUid))
+    );
+    if (!slotsSnap.empty) {
+      await commitBatchedOps(
+        slotsSnap.docs.map((d) => (batch) => batch.delete(d.ref)),
+        10
+      );
+    }
+
     clearLocalUserAccountCaches(cleanUid, Boolean(options?.isCurrentSignedInUser));
 
     const totalDeleted = Object.values(counts).reduce((sum, n) => sum + n, 0);
@@ -1993,6 +2612,7 @@ export async function deleteUserAccountAndDataForDeveloper(
     'wallets',
     'categories',
     'savingsGoals',
+    'savingsSlots',
     'bills',
     'loans',
     'debts',

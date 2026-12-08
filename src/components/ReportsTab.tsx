@@ -29,6 +29,7 @@ import type {
   MoreSubView,
   NetWorthSummary,
   PaywallFeatureKey,
+  SavingsGoal,
   TabId,
   Transaction,
   Wallet,
@@ -62,6 +63,7 @@ interface ReportsTabProps {
   transactions: Transaction[];
   wallets: Wallet[];
   categories: Category[];
+  savingsGoals?: SavingsGoal[];
   netWorth: NetWorthSummary;
   selectedYear: number;
   selectedMonth: number;
@@ -82,6 +84,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   transactions,
   wallets,
   categories,
+  savingsGoals = [],
   netWorth,
   selectedYear,
   selectedMonth,
@@ -123,7 +126,8 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       selectedYear,
       selectedMonth,
       selectedWalletIds,
-      periodMode
+      periodMode,
+      savingsGoals
     );
   }, [
     selectedCategoryDetail,
@@ -132,6 +136,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
     selectedMonth,
     selectedWalletIds,
     periodMode,
+    savingsGoals,
   ]);
 
   const report = useMemo(
@@ -142,9 +147,18 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         selectedYear,
         selectedMonth,
         selectedWalletIds,
-        periodMode
+        periodMode,
+        savingsGoals
       ),
-    [transactions, categories, selectedYear, selectedMonth, selectedWalletIds, periodMode]
+    [
+      transactions,
+      categories,
+      selectedYear,
+      selectedMonth,
+      selectedWalletIds,
+      periodMode,
+      savingsGoals,
+    ]
   );
 
   const chartData = useMemo(() => {
@@ -180,6 +194,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
     () =>
       resolveScopedFinancialPdfData({
         categories,
+        savingsGoals,
         transactions,
         selectedWalletIds,
         periodMode,
@@ -188,13 +203,23 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         scope: 'current_month',
         referenceDate: liveNow,
       }),
-    [categories, transactions, selectedWalletIds, periodMode, selectedYear, selectedMonth, liveNow]
+    [
+      categories,
+      savingsGoals,
+      transactions,
+      selectedWalletIds,
+      periodMode,
+      selectedYear,
+      selectedMonth,
+      liveNow,
+    ]
   );
 
   const pdfAllTimePreview = useMemo(
     () =>
       resolveScopedFinancialPdfData({
         categories,
+        savingsGoals,
         transactions,
         selectedWalletIds,
         periodMode,
@@ -203,7 +228,16 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         scope: 'all_time',
         referenceDate: liveNow,
       }),
-    [categories, transactions, selectedWalletIds, periodMode, selectedYear, selectedMonth, liveNow]
+    [
+      categories,
+      savingsGoals,
+      transactions,
+      selectedWalletIds,
+      periodMode,
+      selectedYear,
+      selectedMonth,
+      liveNow,
+    ]
   );
 
   const pdfSelectedPeriodPreview = useMemo(
@@ -211,6 +245,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       resolveScopedFinancialPdfData({
         report,
         categories,
+        savingsGoals,
         transactions,
         selectedWalletIds,
         periodMode,
@@ -219,7 +254,17 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         scope: 'selected_period',
         referenceDate: liveNow,
       }),
-    [report, categories, transactions, selectedWalletIds, periodMode, selectedYear, selectedMonth, liveNow]
+    [
+      report,
+      categories,
+      savingsGoals,
+      transactions,
+      selectedWalletIds,
+      periodMode,
+      selectedYear,
+      selectedMonth,
+      liveNow,
+    ]
   );
 
   const handleDownloadPdf = () => {
@@ -235,6 +280,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
     exportFinancialReportPdf({
       report: pdfScope === 'selected_period' ? report : undefined,
       categories,
+      savingsGoals,
       transactions,
       wallets,
       selectedWalletIds,
@@ -974,6 +1020,37 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                 >
                   {report.netCashflow >= 0 ? '+' : ''}
                   {formatRupiah(report.netCashflow, masked)}
+                </span>
+              </div>
+              <div
+                className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3 ${
+                  vf ? 'founder-flat-data-box' : 'bg-white/10'
+                }`}
+              >
+                <span className="min-w-0 leading-snug">Dana Teralokasi (NabungYuk!!)</span>
+                <span
+                  data-testid="kekayaan-allocated-savings-val"
+                  className={`font-bold font-num whitespace-nowrap shrink-0 text-right ${
+                    vf ? 'text-[var(--founder-metallic-text)]' : 'text-[#E8D59B]'
+                  }`}
+                >
+                  {formatRupiah(netWorth.allocatedSavings ?? 0, masked)}
+                </span>
+              </div>
+              <div
+                className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3 ${
+                  vf ? 'founder-flat-data-box' : 'bg-white/10'
+                }`}
+              >
+                <span className="min-w-0 leading-snug">Saldo Bebas Kas</span>
+                <span
+                  data-testid="kekayaan-free-cash-val"
+                  className="font-bold font-num whitespace-nowrap shrink-0 text-right"
+                >
+                  {formatRupiah(
+                    netWorth.freeWalletBalance ?? netWorth.totalWalletBalance,
+                    masked
+                  )}
                 </span>
               </div>
               <div
