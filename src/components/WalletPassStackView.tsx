@@ -1801,6 +1801,16 @@ export const WalletPassStackView: React.FC<WalletPassStackViewProps> = ({
                                 </p>
                               </div>
                             </div>
+                            {(stats.virtualAllocated ?? 0) > 0 && (
+                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-dashed border-[#E6E0D3] dark:border-[#323630] text-[11px]">
+                                <span className="font-semibold text-[#5E594F] dark:text-[#C8C3B8]">
+                                  Alokasi NabungYuk!! (Virtual)
+                                </span>
+                                <span className="font-extrabold font-num tabular-nums text-[#2E6A40] dark:text-[#7BC48B]">
+                                  {formatRupiah(stats.virtualAllocated ?? 0, masked)}
+                                </span>
+                              </div>
+                            )}
 
                             {/* Low Balance Warning Alert + Configurable Threshold */}
                             {(() => {

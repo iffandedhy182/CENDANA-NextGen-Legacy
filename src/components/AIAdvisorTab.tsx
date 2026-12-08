@@ -504,7 +504,15 @@ export const AIAdvisorTab: React.FC<AIAdvisorTabProps> = ({
     const todayIso = getTodayIsoDate();
     const currentTime = new Date().toTimeString().slice(0, 5);
     const now = new Date();
-    const report = computeMonthlyReport(transactions, categories, now.getFullYear(), now.getMonth());
+    const report = computeMonthlyReport(
+      transactions,
+      categories,
+      now.getFullYear(),
+      now.getMonth(),
+      [],
+      'monthly',
+      savingsGoals
+    );
     const totalWalletBalance = wallets.reduce((sum, w) => sum + (Number(w.balance) || 0), 0);
     const investments = readLocalPortfolio<Record<string, unknown>>(
       `kasbon_investments_v1_${ownerUid || 'demo'}`,

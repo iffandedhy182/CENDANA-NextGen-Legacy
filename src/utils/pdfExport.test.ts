@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { Category, Transaction, Wallet } from '../types/kasbon';
+import type { Category, SavingsGoal, Transaction, Wallet } from '../types/kasbon';
 import {
   buildFinancialReportPdfDoc,
   resolveScopedFinancialPdfData,
@@ -227,4 +227,74 @@ test('buildKasBonUserGuidePdfDoc embeds multi-photo capture attachments cleanly 
   assert.ok(bytes.byteLength > 100_000, 'Expected embedded PNG captures to significantly populate PDF');
   const pages = doc.getNumberOfPages();
   assert.ok(pages >= 5 && pages <= 12, `Expected compact multi-photo A4 layout (got ${pages} pages)`);
+});
+
+test('buildFinancialReportPdfDoc embeds Allocated Savings Ledger (NabungYuk!!) section without double counting', () => {
+  const refDate = new Date(2026, 10, 25, 12, 30);
+  const sampleGoals: SavingsGoal[] = [
+    {
+      id: 'g-darurat',
+      ownerId: 'u1',
+      title: 'Dana Darurat Keluarga',
+      description: 'Cadangan 6 bulan',
+      targetAmount: 10_000_000,
+      currentAmount: 4_500_000,
+      targetDate: '2027-06-01',
+      colorTheme: 'forest',
+      status: 'active',
+    },
+    {
+      id: 'g-lunas',
+      ownerId: 'u1',
+      title: 'Upgrade Laptop',
+      description: 'Sudah tercapai',
+      targetAmount: 5_000_000,
+      currentAmount: 5_000_000,
+      targetDate: '2026-10-01',
+      colorTheme: 'gold',
+      status: 'completed',
+    },
+  ];
+
+  const { doc, fileName } = buildFinancialReportPdfDoc({
+    categories: SAMPLE_CATEGORIES,
+    savingsGoals: sampleGoals,
+    transactions: [
+      ...SAMPLE_TXS,
+      {
+        id: 't-alloc-1',
+        ownerId: 'u1',
+        type: 'savings_allocate',
+        title: 'Alokasi Dana Darurat',
+        amount: 1_500_000,
+        adminFee: 0,
+        date: '2026-11-18',
+        time: '10:00',
+        walletId: 'w-bca',
+        toWalletId: '',
+        categoryId: 'g-darurat',
+        categoryName: 'NabungYuk!! · Dana Darurat Keluarga',
+        personName: '',
+        place: '',
+        needOrWant: 'none',
+        linkedLoanId: '',
+        note: 'Setoran rutin',
+      },
+    ],
+    wallets: SAMPLE_WALLETS,
+    selectedWalletIds: [],
+    periodMode: 'monthly',
+    selectedYear: 2026,
+    selectedMonth: 10,
+    scope: 'current_month',
+    referenceDate: refDate,
+  });
+
+  assert.equal(fileName, 'CENDANA-Laporan-Bulan-Berjalan-2026-11.pdf');
+  const bytes = doc.output('arraybuffer');
+  assert.ok(bytes.byteLength > 2500);
+  const textDump = doc.output();
+  assert.ok(textDump.includes('Allocated Savings Ledger'));
+  assert.ok(textDump.includes('Dana Dialokasikan'));
+  assert.ok(textDump.includes('Dana Darurat Keluarga'));
 });

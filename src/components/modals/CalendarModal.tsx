@@ -268,7 +268,7 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
                     )}
                     {info && info.billsDue.length > 0 && (
                       <div className="flex items-center gap-0.5 justify-center">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                         <span className="text-[8px] font-bold text-amber-600 dark:text-amber-400">
                           {info.billsDue.length} tagihan
                         </span>

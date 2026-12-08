@@ -37,6 +37,7 @@ import type {
   Wallet,
 } from '../types/kasbon';
 import {
+  computeNetWorth,
   computeNewBalanceFromOpeningBalance,
   computeWalletLedgerStats,
   formatMonthYearID,
@@ -178,6 +179,12 @@ export const WalletBalancesPanel: React.FC<WalletBalancesPanelProps> = ({
     }
     return map;
   }, [sortedWallets, transactions, savingsGoals]);
+
+  // Allocated Savings Ledger breakdown (Total Aset === totalBalance, zero double counting)
+  const walletNetWorth = useMemo(
+    () => computeNetWorth(sortedWallets, savingsGoals),
+    [sortedWallets, savingsGoals]
+  );
 
   // Grouped strictly: 1. Dana Tunai -> 2. Rekening Bank -> 3. E-Wallet
   const groupedWallets = useMemo(() => {
@@ -858,6 +865,25 @@ export const WalletBalancesPanel: React.FC<WalletBalancesPanelProps> = ({
             <p className="mt-0.5 text-[11px] font-medium text-[#6B665B] dark:text-[#9A9589] truncate">
               {sortedWallets.length} akun terhubung
             </p>
+            {(savingsGoals.length > 0 || walletNetWorth.allocatedSavings > 0) && (
+              <div
+                data-testid="wallet-allocated-breakdown"
+                className="mt-2 pt-2 border-t border-[#EAE6DC] dark:border-[#2C2F2B] space-y-0.5 text-[10px] font-num tabular-nums"
+              >
+                <div className="flex items-center justify-between gap-1 text-[#6B665B] dark:text-[#9A9589]">
+                  <span className="truncate">Teralokasi</span>
+                  <span className="font-bold text-[#2E6A40] dark:text-[#7BC48B] shrink-0">
+                    {formatRupiah(walletNetWorth.allocatedSavings, masked)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-1 text-[#6B665B] dark:text-[#9A9589]">
+                  <span className="truncate">Dana Bebas</span>
+                  <span className="font-bold text-[#1F1D18] dark:text-[#F3F1EB] shrink-0">
+                    {formatRupiah(walletNetWorth.freeWalletBalance, masked)}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Card 2: Slot Tersisa */}
@@ -1928,6 +1954,18 @@ export const WalletBalancesPanel: React.FC<WalletBalancesPanelProps> = ({
                                   </p>
                                 </div>
                               </div>
+                              {(stats.virtualAllocated ?? 0) > 0 && (
+                                <div
+                                  className={`flex items-center justify-between gap-2 text-[10px] font-num tabular-nums px-2 py-1 rounded-lg ${
+                                    isDarkText ? 'bg-[#1B1406]/10 text-[#1B1406]' : 'bg-white/12 text-white/95'
+                                  }`}
+                                >
+                                  <span>Alokasi NabungYuk!! (Virtual)</span>
+                                  <span className="font-extrabold shrink-0">
+                                    {formatRupiah(stats.virtualAllocated ?? 0, masked)}
+                                  </span>
+                                </div>
+                              )}
 
                               {/* Card Action Footer: Mutasi, Reorder Arrows, Edit, Delete */}
                               <div className="flex items-center justify-between gap-1.5 flex-wrap">

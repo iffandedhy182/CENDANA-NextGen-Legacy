@@ -1104,6 +1104,49 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                 );
               })}
             </div>
+
+            {savingsGoals.length > 0 && (
+              <div className="pt-4 border-t border-[#EFECE4] dark:border-[#2C2F2B] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#7A7468] dark:text-[#9A9589]">
+                    Alokasi Virtual NabungYuk!!
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('nabung')}
+                    className="text-xs font-bold text-[#8C6D1F] dark:text-[#E2BC59] hover:underline cursor-pointer"
+                  >
+                    Buka NabungYuk!! ›
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {savingsGoals.map((g) => {
+                    const pct =
+                      g.targetAmount > 0
+                        ? Math.min(100, Math.round((g.currentAmount / g.targetAmount) * 100))
+                        : 0;
+                    return (
+                      <div key={g.id} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#1F1D18] dark:text-[#F3F1EB] truncate">
+                            {g.title}
+                          </span>
+                          <span className="font-bold font-num tabular-nums text-[#2E6A40] dark:text-[#7BC48B] shrink-0">
+                            {formatRupiah(g.currentAmount, masked)} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-[#F4F1EA] dark:bg-[#2B2E29] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#2E6A40] dark:bg-[#7BC48B]"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

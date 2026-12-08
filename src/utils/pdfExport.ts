@@ -2,12 +2,15 @@ import { jsPDF } from 'jspdf';
 import type { Category, MonthlyReportSummary, SavingsGoal, Transaction, Wallet } from '../types/kasbon';
 import {
   computeMonthlyReport,
+  computeNetWorth,
+  computeSavingsGoalProgress,
   formatMonthYearID,
   formatPaymentChannelLabel,
   formatRupiah,
   formatShortDateID,
   formatWalletLabel,
   getSavingsAdjustmentDirection,
+  getTodayIsoDate,
   getWalletCategoryGroup,
   getWalletGroupLabel,
 } from './finance';
@@ -220,7 +223,13 @@ export function buildFinancialReportPdfDoc(options: ExportReportPdfOptions): {
   fileName: string;
   scoped: ScopedFinancialPdfData;
 } {
-  const { wallets, selectedWalletIds, masked = false, referenceDate = new Date() } = options;
+  const {
+    wallets,
+    selectedWalletIds,
+    savingsGoals = [],
+    masked = false,
+    referenceDate = new Date(),
+  } = options;
   const scoped = resolveScopedFinancialPdfData(options);
   const { report, filteredTransactions, periodLabel, scopeBadge, fileName } = scoped;
 
@@ -555,6 +564,129 @@ export function buildFinancialReportPdfDoc(options: ExportReportPdfOptions): {
     align: 'right',
   });
   y += 13;
+
+  // ==================== SECTION 2B: ALLOCATED SAVINGS LEDGER (NABUNGYUK!!) ====================
+  if (savingsGoals.length > 0) {
+    const netWorthSummary = computeNetWorth(displayedWallets, savingsGoals);
+    const pdfTodayIso = getTodayIsoDate();
+
+    drawSectionHeading(
+      'Allocated Savings Ledger (NabungYuk!!)',
+      `${savingsGoals.length} target virtual`
+    );
+
+    const allocSummaryRows: Array<{ label: string; value: string; bold?: boolean }> = [
+      {
+        label: 'Total Aset Wallet Aktual (Termasuk Alokasi Virtual)',
+        value: formatRupiah(netWorthSummary.totalWalletBalance, masked),
+        bold: true,
+      },
+      {
+        label: 'Dana Dialokasikan (NabungYuk!! - Virtual)',
+        value: formatRupiah(netWorthSummary.allocatedSavings, masked),
+      },
+      {
+        label: 'Dana Tersedia / Saldo Bebas Kas',
+        value: formatRupiah(netWorthSummary.freeWalletBalance, masked),
+        bold: true,
+      },
+    ];
+
+    const allocBoxH = allocSummaryRows.length * 6.4 + 2;
+    ensureSpace(allocBoxH + 10);
+    doc.setFillColor(250, 248, 243);
+    doc.setDrawColor(230, 224, 211);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(marginX, y, contentW, allocBoxH, 2, 2, 'FD');
+
+    allocSummaryRows.forEach((row, idx) => {
+      const rowY = y + 4.8 + idx * 6.4;
+      if (idx > 0) {
+        doc.setDrawColor(238, 234, 224);
+        doc.setLineWidth(0.2);
+        doc.line(marginX + 3, rowY - 4.2, marginX + contentW - 3, rowY - 4.2);
+      }
+      doc.setFont('helvetica', row.bold ? 'bold' : 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(row.bold ? 1 : 52, row.bold ? 54 : 48, row.bold ? 93 : 42);
+      doc.text(sanitizePdfText(row.label), marginX + 4, rowY);
+      doc.text(sanitizePdfText(row.value), marginX + contentW - 4, rowY, { align: 'right' });
+    });
+
+    y += allocBoxH + 4;
+
+    const drawGoalHeader = () => {
+      doc.setFillColor(1, 54, 93);
+      doc.rect(marginX, y, contentW, 7, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(255, 255, 255);
+      doc.text('TARGET TABUNGAN', marginX + 3.5, y + 4.7);
+      doc.text('STATUS', marginX + 82, y + 4.7);
+      doc.text('TERKUMPUL', marginX + 130, y + 4.7, { align: 'right' });
+      doc.text('PROGRES', marginX + contentW - 3.5, y + 4.7, { align: 'right' });
+      y += 7;
+    };
+
+    ensureSpace(16);
+    drawGoalHeader();
+
+    savingsGoals.forEach((goal, idx) => {
+      const prog = computeSavingsGoalProgress(goal, pdfTodayIso);
+      const goalLines = wrapMeasuredText(doc, goal.title, 74, 8.4, 'bold');
+      const rowH = Math.max(6.8, goalLines.length * 4.2 + 2.6);
+      ensureSpace(rowH + 3, drawGoalHeader);
+
+      if (idx % 2 === 1) {
+        doc.setFillColor(249, 247, 242);
+        doc.rect(marginX, y, contentW, rowH, 'F');
+      }
+      doc.setDrawColor(235, 230, 220);
+      doc.setLineWidth(0.2);
+      doc.line(marginX, y + rowH, marginX + contentW, y + rowH);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(31, 29, 24);
+      goalLines.forEach((line, lIdx) => {
+        doc.text(line, marginX + 3.5, y + 4.5 + lIdx * 4.2);
+      });
+
+      const statusText = prog.isCompleted
+        ? 'Tercapai'
+        : prog.isOverdue
+          ? `Terlewat ${Math.abs(prog.daysRemaining ?? 0)} hr`
+          : 'Aktif';
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.1);
+      doc.setTextColor(88, 84, 74);
+      doc.text(sanitizePdfText(statusText), marginX + 82, y + 4.5);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(12, 63, 44);
+      doc.text(
+        sanitizePdfText(formatRupiah(goal.currentAmount, masked)),
+        marginX + 130,
+        y + 4.5,
+        { align: 'right' }
+      );
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.1);
+      doc.setTextColor(64, 60, 52);
+      doc.text(
+        sanitizePdfText(`${prog.percent}% (${formatRupiah(goal.targetAmount, masked)})`),
+        marginX + contentW - 3.5,
+        y + 4.5,
+        { align: 'right' }
+      );
+
+      y += rowH;
+    });
+
+    y += 8;
+  }
 
   // ==================== SECTION 3: RINCIAN PER KATEGORI ====================
   drawSectionHeading(

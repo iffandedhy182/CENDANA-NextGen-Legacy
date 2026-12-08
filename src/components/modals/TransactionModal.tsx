@@ -25,6 +25,7 @@ import type {
   WalletColorTheme,
 } from '../../types/kasbon';
 import {
+  computeSavingsGoalProgress,
   formatRupiah,
   formatWalletLabel,
   getTodayIsoDate,
@@ -1748,12 +1749,49 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             )}
           </div>
 
-          {selectedSavingsGoal && (
-            <p className="text-[11px] text-[#102A43] dark:text-[#7BC48B] leading-snug">
-              Otomatis menambah saldo target <strong>{selectedSavingsGoal.title}</strong>
-              {selectedSavingsGoal.description ? ` — ${selectedSavingsGoal.description}` : ''}
-            </p>
-          )}
+          {selectedSavingsGoal && (() => {
+            const goalProg = computeSavingsGoalProgress(selectedSavingsGoal, today);
+            return (
+              <div
+                data-testid="tx-savings-goal-preview"
+                className="rounded-2xl bg-[#EEF4F0] dark:bg-[#1B2A20] border border-[#CFE0D5] dark:border-[#2C4735] p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-[#1D3B28] dark:text-[#9FD6B0] truncate">
+                    Alokasi Virtual · {selectedSavingsGoal.title}
+                  </span>
+                  <span className="font-extrabold font-num tabular-nums text-[#2E6A40] dark:text-[#7BC48B] shrink-0">
+                    {goalProg.percent}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-white/80 dark:bg-black/25 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#2E6A40] dark:bg-[#7BC48B] transition-all"
+                    style={{ width: `${goalProg.percent}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#2A4C37] dark:text-[#B3E0C0]">
+                  <span className="font-num tabular-nums">
+                    {goalProg.isCompleted
+                      ? `Target tercapai (${formatRupiah(selectedSavingsGoal.currentAmount)})`
+                      : `Kurang ${formatRupiah(goalProg.remaining)} lagi`}
+                  </span>
+                  {!goalProg.isCompleted && goalProg.remaining > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAmountInput(String(goalProg.remaining))}
+                      className="px-2 py-0.5 rounded-lg bg-[#2E6A40] text-white text-[10px] font-bold cursor-pointer hover:brightness-110"
+                    >
+                      Penuhi Sisa ({formatRupiah(goalProg.remaining)})
+                    </button>
+                  )}
+                </div>
+                <p className="text-[10px] text-[#2A4C37]/85 dark:text-[#9FD6B0]/85 leading-snug">
+                  Saldo total wallet tidak berkurang (dicatat di Allocated Savings Ledger).
+                </p>
+              </div>
+            );
+          })()}
 
           {/* Inline Panel "Lainnya": Buat Kategori / Wallet baru */}
           {otherPanelMode && (
@@ -2074,6 +2112,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 placeholder="Contoh: 150000"
                 className="w-full h-10 px-3 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-xs sm:text-sm font-bold font-num text-[#1F1D18] dark:text-[#F3F1EB] placeholder:text-[11px] placeholder:font-normal placeholder:text-[#8C867A] focus:outline-none focus:ring-2 focus:ring-[#102A43]/25"
               />
+              {selectedSavingsGoal && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  {[
+                    { label: '+50rb', val: 50_000 },
+                    { label: '+100rb', val: 100_000 },
+                    { label: '+500rb', val: 500_000 },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => setAmountInput(String(parsedAmount + chip.val))}
+                      className="px-2 py-0.5 rounded-lg bg-[#EAF2EC] dark:bg-[#1F3525] text-[10px] font-bold font-num text-[#1F3B25] dark:text-[#86EFAC] cursor-pointer"
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

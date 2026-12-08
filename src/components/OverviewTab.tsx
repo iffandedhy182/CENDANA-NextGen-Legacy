@@ -46,6 +46,7 @@ import type {
 import {
   computeBillCycleStatus,
   computeBudgetProgress,
+  computeSavingsGoalProgress,
   formatCompactRupiah,
   formatMonthYearID,
   formatRupiah,
@@ -603,6 +604,50 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             >
               akumulasi dana aktif saat ini di {wallets.length} wallet
             </p>
+            {(savingsGoals.length > 0 || (netWorth.allocatedSavings ?? 0) > 0) && (
+              <div
+                data-testid="neraca-allocated-breakdown"
+                className={`mt-2.5 grid grid-cols-2 gap-2 rounded-2xl p-2.5 text-[11px] ${
+                  isFounderSuiteActive ? 'founder-flat-data-box' : 'bg-white/10'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p
+                    className={`truncate ${
+                      isFounderSuiteActive ? 'text-[var(--founder-ivory-muted)]' : 'text-white/75'
+                    }`}
+                  >
+                    Teralokasi NabungYuk!!
+                  </p>
+                  <p
+                    className={`font-extrabold font-num tabular-nums truncate ${
+                      isFounderSuiteActive ? 'text-[var(--founder-metallic-text)]' : 'text-[#E8D59B]'
+                    }`}
+                  >
+                    {formatRupiah(netWorth.allocatedSavings ?? 0, masked)}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p
+                    className={`truncate ${
+                      isFounderSuiteActive ? 'text-[var(--founder-ivory-muted)]' : 'text-white/75'
+                    }`}
+                  >
+                    Dana Tersedia (Bebas)
+                  </p>
+                  <p
+                    className={`font-extrabold font-num tabular-nums truncate ${
+                      isFounderSuiteActive ? 'text-[var(--founder-ivory)]' : 'text-white'
+                    }`}
+                  >
+                    {formatRupiah(
+                      netWorth.freeWalletBalance ?? netWorth.totalWalletBalance,
+                      masked
+                    )}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -1265,6 +1310,111 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           </div>
         )}
       </section>
+
+      {/* Compact NabungYuk!! Allocated Savings Spotlight (Zero AI) */}
+      {savingsGoals.length > 0 && (
+        <section
+          aria-label="Ringkasan NabungYuk!!"
+          className="bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-[28px] p-4 sm:p-5 space-y-3"
+        >
+          {(() => {
+            const totalTarget = savingsGoals.reduce(
+              (sum, g) => sum + Math.max(0, Number(g.targetAmount) || 0),
+              0
+            );
+            const totalSaved = savingsGoals.reduce(
+              (sum, g) => sum + Math.max(0, Number(g.currentAmount) || 0),
+              0
+            );
+            const overallPct =
+              totalTarget > 0 ? Math.min(100, Math.round((totalSaved / totalTarget) * 100)) : 0;
+            const goalProgs = savingsGoals.map((g) => ({
+              goal: g,
+              prog: computeSavingsGoalProgress(g, todayIso),
+            }));
+            const completedCount = goalProgs.filter((x) => x.prog.isCompleted).length;
+            const overdueCount = goalProgs.filter((x) => x.prog.isOverdue).length;
+            const topSpotlight = [...goalProgs]
+              .sort((a, b) => Number(a.prog.isCompleted) - Number(b.prog.isCompleted) || b.prog.percent - a.prog.percent)
+              .slice(0, 2);
+
+            return (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-9 h-9 rounded-xl bg-[#01365D]/10 dark:bg-[#DCAD6C]/15 text-[#01365D] dark:text-[#DCAD6C] flex items-center justify-center shrink-0">
+                      <PiggyBank className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-extrabold text-[var(--kb-text)] truncate">
+                        NabungYuk!! · Alokasi Virtual
+                      </h3>
+                      <p className="text-[11px] text-[var(--kb-muted)] font-num tabular-nums truncate">
+                        {completedCount}/{savingsGoals.length} tercapai ·{' '}
+                        {formatRupiah(totalSaved, masked)} ({overallPct}%)
+                        {overdueCount > 0 ? ` · ${overdueCount} terlewat` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('nabung')}
+                    className="min-h-[38px] px-2.5 rounded-xl text-xs font-bold text-[#8C6D1F] dark:text-[#DCAD6C] hover:bg-[#F4F1EA] dark:hover:bg-[#252823] inline-flex items-center gap-0.5 cursor-pointer shrink-0"
+                  >
+                    <span>Kelola</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {topSpotlight.map(({ goal, prog }) => (
+                    <button
+                      key={goal.id}
+                      type="button"
+                      onClick={() => onNavigateTab('nabung')}
+                      className="text-left rounded-2xl bg-[var(--kb-bg)] hover:bg-[#EFECE4] dark:hover:bg-[#272A25] border border-[var(--kb-border)] p-3 space-y-1.5 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[var(--kb-text)] truncate">
+                          {goal.title}
+                        </span>
+                        <span
+                          className={`text-[11px] font-extrabold font-num tabular-nums shrink-0 ${
+                            prog.isCompleted
+                              ? 'text-[#2E6A40] dark:text-[#7BC48B]'
+                              : prog.isOverdue
+                                ? 'text-[#C94A38] dark:text-[#F09A90]'
+                                : 'text-[#8C6D1F] dark:text-[#DCAD6C]'
+                          }`}
+                        >
+                          {prog.percent}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#E6E0D4] dark:bg-[#31352F] overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${prog.percent}%`,
+                            backgroundColor: prog.isCompleted
+                              ? '#2E6A40'
+                              : prog.isOverdue
+                                ? '#C94A38'
+                                : '#01365D',
+                          }}
+                        />
+                      </div>
+                      <p className="text-[11px] font-num tabular-nums text-[var(--kb-muted)] truncate">
+                        {formatRupiah(goal.currentAmount, masked)} /{' '}
+                        {formatRupiah(goal.targetAmount, masked)}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
+        </section>
+      )}
 
       {/* Compact Clickable Pengingat Tagihan Banner (when unpaid/overdue bills exist) */}
       {billAlert.unpaid.length > 0 && (

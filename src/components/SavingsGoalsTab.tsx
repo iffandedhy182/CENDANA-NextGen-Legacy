@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
+  ArrowUpDown,
   Calendar,
   CheckCircle2,
   ChevronLeft,
@@ -10,6 +11,7 @@ import {
   Pencil,
   PiggyBank,
   Plus,
+  Search,
   SlidersHorizontal,
   Target,
   Trash2,
@@ -157,13 +159,38 @@ const THEME_STYLES: Record<
 };
 
 const COLOR_OPTIONS: Array<{ id: WalletColorTheme; label: string; hex: string }> = [
-  { id: 'forest', label: 'Hijau', hex: '#102A43' },
-  { id: 'gold', label: 'Emas', hex: '#C8AD7F' },
+  { id: 'forest', label: 'Royal Navy', hex: '#01365D' },
+  { id: 'gold', label: 'Champagne Gold', hex: '#DCAD6C' },
   { id: 'teal', label: 'Biru Laut', hex: '#5E8B94' },
   { id: 'tan', label: 'Karamel', hex: '#B88D48' },
   { id: 'terracotta', label: 'Terakota', hex: '#9D6159' },
   { id: 'slate', label: 'Abu Slate', hex: '#68737A' },
 ];
+
+type GoalFilterStatus = 'all' | 'active' | 'overdue' | 'completed';
+type GoalSortMode = 'default' | 'progress_desc' | 'target_nearest' | 'amount_desc';
+type JournalKindFilter = 'all' | 'deposit' | 'release' | 'adjust';
+
+function formatDotsNumeric(value: number): string {
+  const safe = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+  return safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+function addMonthsToIso(baseIso: string, monthsToAdd: number): string {
+  const parts = baseIso.split('-').map(Number);
+  const year = parts[0] || new Date().getFullYear();
+  const monthIdx = (parts[1] || new Date().getMonth() + 1) - 1;
+  const day = parts[2] || 1;
+  const target = new Date(Date.UTC(year, monthIdx + monthsToAdd, 1));
+  const lastDay = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  const clampedDay = Math.min(day, lastDay);
+  return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(clampedDay).padStart(2, '0')}`;
+}
 
 export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   goals,
@@ -204,6 +231,13 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   const [releaseError, setReleaseError] = useState<string | null>(null);
   const [releasing, setReleasing] = useState(false);
 
+  // Filter, sort & search states (NabungYuk!! experience)
+  const [goalFilter, setGoalFilter] = useState<GoalFilterStatus>('all');
+  const [goalSort, setGoalSort] = useState<GoalSortMode>('default');
+  const [goalSearch, setGoalSearch] = useState('');
+  const [journalGoalFilter, setJournalGoalFilter] = useState<string>('all');
+  const [journalKindFilter, setJournalKindFilter] = useState<JournalKindFilter>('all');
+
   const fallbackDateParts = useMemo(() => {
     const parts = todayIso.split('-').map(Number);
     return {
@@ -225,10 +259,32 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
     [transactions, goals, activeYear, activeMonth]
   );
 
+  const filteredSavingsHistory = useMemo(() => {
+    return monthlySavingsHistory.filter((item) => {
+      if (journalGoalFilter !== 'all' && item.tx.categoryId !== journalGoalFilter) {
+        return false;
+      }
+      if (journalKindFilter === 'deposit' && item.entryKind !== 'deposit') {
+        return false;
+      }
+      if (journalKindFilter === 'release' && item.entryKind !== 'release') {
+        return false;
+      }
+      if (
+        journalKindFilter === 'adjust' &&
+        item.entryKind !== 'adjust_up' &&
+        item.entryKind !== 'adjust_down'
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [monthlySavingsHistory, journalGoalFilter, journalKindFilter]);
+
   const monthlySavingsTotal = useMemo(
     () =>
-      monthlySavingsHistory.reduce((sum, item) => sum + (Number(item.signedAmount) || 0), 0),
-    [monthlySavingsHistory]
+      filteredSavingsHistory.reduce((sum, item) => sum + (Number(item.signedAmount) || 0), 0),
+    [filteredSavingsHistory]
   );
 
   const linkedTxCountByGoal = useMemo(() => {
@@ -242,8 +298,8 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   }, [transactions, goals]);
 
   const groupedSavingsHistory = useMemo(() => {
-    const groups: Array<{ date: string; items: typeof monthlySavingsHistory }> = [];
-    for (const item of monthlySavingsHistory) {
+    const groups: Array<{ date: string; items: typeof filteredSavingsHistory }> = [];
+    for (const item of filteredSavingsHistory) {
       const last = groups[groups.length - 1];
       if (last && last.date === item.tx.date) {
         last.items.push(item);
@@ -252,7 +308,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
       }
     }
     return groups;
-  }, [monthlySavingsHistory]);
+  }, [filteredSavingsHistory]);
 
   // Form state
   const [title, setTitle] = useState('');
@@ -264,6 +320,15 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const goalProgressEntries = useMemo(
+    () =>
+      goals.map((goal) => ({
+        goal,
+        prog: computeSavingsGoalProgress(goal, todayIso),
+      })),
+    [goals, todayIso]
+  );
+
   const summary = useMemo(() => {
     const totalSaved = goals.reduce(
       (sum, g) => sum + Math.max(0, Number(g.currentAmount) || 0),
@@ -273,9 +338,8 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
       (sum, g) => sum + Math.max(0, Number(g.targetAmount) || 0),
       0
     );
-    const completedCount = goals.filter(
-      (g) => (Number(g.currentAmount) || 0) >= (Number(g.targetAmount) || 1)
-    ).length;
+    const completedCount = goalProgressEntries.filter((e) => e.prog.isCompleted).length;
+    const overdueCount = goalProgressEntries.filter((e) => e.prog.isOverdue).length;
     const activeCount = goals.filter(
       (g) =>
         g.status === 'active' ||
@@ -283,8 +347,39 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
     ).length;
     const overallPct =
       totalTarget > 0 ? Math.min(100, Math.round((totalSaved / totalTarget) * 100)) : 0;
-    return { totalSaved, totalTarget, completedCount, activeCount, overallPct };
-  }, [goals]);
+    return { totalSaved, totalTarget, completedCount, overdueCount, activeCount, overallPct };
+  }, [goals, goalProgressEntries]);
+
+  const displayedGoals = useMemo(() => {
+    const q = goalSearch.trim().toLowerCase();
+    const filtered = goalProgressEntries.filter(({ goal, prog }) => {
+      if (goalFilter === 'completed' && !prog.isCompleted) return false;
+      if (goalFilter === 'overdue' && !prog.isOverdue) return false;
+      if (goalFilter === 'active' && prog.isCompleted) return false;
+      if (q) {
+        const hit =
+          goal.title.toLowerCase().includes(q) ||
+          (goal.description || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    if (goalSort === 'default') return filtered;
+
+    return [...filtered].sort((a, b) => {
+      if (goalSort === 'progress_desc') {
+        return b.prog.percent - a.prog.percent || b.goal.currentAmount - a.goal.currentAmount;
+      }
+      if (goalSort === 'amount_desc') {
+        return b.goal.currentAmount - a.goal.currentAmount;
+      }
+      // target_nearest: prioritize active goals with nearest targetDate
+      const dateA = a.goal.targetDate || '9999-12-31';
+      const dateB = b.goal.targetDate || '9999-12-31';
+      return dateA.localeCompare(dateB);
+    });
+  }, [goalProgressEntries, goalFilter, goalSort, goalSearch]);
 
   const isGoalLimitReached = !isPro && summary.activeCount >= FREE_PLAN_LIMITS.maxActiveSavingsGoals;
 
@@ -429,7 +524,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
           <button
             type="button"
             onClick={openCreateModal}
-            className="h-9 px-3.5 rounded-full bg-gradient-to-r from-[#EAF5ED] via-[#F7FBF8] to-[#FAF3DF] dark:from-[#102A43] dark:via-[#102A43] dark:to-[#102A43] border border-[#102A43] dark:border-[#2457A7]/60 text-[#081B2C] dark:text-[#E8EDF5] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
+            className="min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl bg-[#FEF7F3] dark:bg-[#0B2239] border border-[#01365D]/35 dark:border-[#DCAD6C]/45 text-[#01365D] dark:text-[#FEF7F3] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>Buat Goal</span>
@@ -442,41 +537,63 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
         badgeText={`${summary.overallPct}% Tercapai`}
         badgeTone="positive"
         heroAriaLabel="Ringkasan NabungYuk!!"
-        stats={[
-          {
-            label: 'Dana Teralokasi',
-            value: formatRupiah(summary.totalSaved, masked),
-          },
-          {
-            label: 'Total Target Goal',
-            value: formatRupiah(summary.totalTarget, masked),
-          },
+        stats={
           netWorth
-            ? {
-                label: 'Saldo Bebas Kas',
-                value: formatRupiah(netWorth.freeWalletBalance, masked),
-                valueTone: netWorth.freeWalletBalance >= 0 ? 'gold' : 'negative',
-              }
-            : {
-                label: 'Status Goal',
-                value: `${summary.completedCount}/${goals.length} Tercapai`,
-                valueTone: 'gold',
-              },
-        ]}
+            ? [
+                {
+                  label: 'Total Aset Wallet',
+                  value: formatRupiah(netWorth.totalWalletBalance, masked),
+                },
+                {
+                  label: 'Dana Dialokasikan',
+                  value: formatRupiah(summary.totalSaved, masked),
+                  valueTone: 'positive',
+                },
+                {
+                  label: 'Dana Tersedia (Bebas)',
+                  value: formatRupiah(netWorth.freeWalletBalance, masked),
+                  valueTone: netWorth.freeWalletBalance >= 0 ? 'gold' : 'negative',
+                },
+              ]
+            : [
+                {
+                  label: 'Dana Dialokasikan',
+                  value: formatRupiah(summary.totalSaved, masked),
+                  valueTone: 'positive',
+                },
+                {
+                  label: 'Total Target Goal',
+                  value: formatRupiah(summary.totalTarget, masked),
+                },
+                {
+                  label: 'Status Goal',
+                  value: `${summary.completedCount}/${goals.length} Tercapai`,
+                  valueTone: 'gold',
+                },
+              ]
+        }
       >
-        <div className="space-y-1.5 bg-white/10 rounded-2xl p-3 sm:p-3.5">
-          <div className="flex items-center justify-between text-xs font-semibold">
-            <span className="text-white/85">
-              Progres Keseluruhan ({summary.completedCount}/{goals.length} Tercapai)
+        <div className="space-y-2 bg-white/10 rounded-2xl p-3 sm:p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+            <span className="text-white/90">
+              Progres Target ({summary.completedCount}/{goals.length} Tercapai · Target{' '}
+              <span className="font-num">{formatRupiah(summary.totalTarget, masked)}</span>)
             </span>
-            <span className="font-extrabold font-num text-[#E8D59B]">{summary.overallPct}%</span>
+            <span className="font-extrabold font-num tabular-nums text-[#E8D59B]">
+              {summary.overallPct}%
+            </span>
           </div>
           <div className="h-2 rounded-full bg-white/15 overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#E2BC59] transition-all"
+              className="h-full rounded-full bg-[#DCAD6C] transition-all duration-300"
               style={{ width: `${summary.overallPct}%` }}
             />
           </div>
+          {netWorth && (
+            <p className="text-[11px] text-white/75 leading-snug">
+              Total Aset Wallet sudah mencakup Dana Dialokasikan &amp; Dana Tersedia (tanpa hitung ganda).
+            </p>
+          )}
         </div>
       </FeatureHeroHeader>
 
@@ -491,17 +608,84 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
         />
       )}
 
+      {/* Goal Filters & Sorting (only when goals exist) */}
+      {goals.length > 0 && (
+        <div
+          aria-label="Filter dan urutkan target tabungan"
+          className="bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-2xl p-2.5 sm:p-3 space-y-2.5"
+        >
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-scroll-x">
+            {(
+              [
+                { id: 'all' as const, label: `Semua (${goals.length})` },
+                { id: 'active' as const, label: `Aktif (${Math.max(0, goals.length - summary.completedCount)})` },
+                ...(summary.overdueCount > 0
+                  ? [{ id: 'overdue' as const, label: `Terlewat (${summary.overdueCount})` }]
+                  : []),
+                { id: 'completed' as const, label: `Tercapai (${summary.completedCount})` },
+              ] as Array<{ id: GoalFilterStatus; label: string }>
+            ).map((tab) => {
+              const active = goalFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setGoalFilter(tab.id)}
+                  className={`min-h-[40px] sm:min-h-[34px] px-3 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer font-num ${
+                    active
+                      ? 'bg-[var(--kb-forest)] text-white'
+                      : 'bg-[var(--kb-bg)] text-[var(--kb-muted)] hover:text-[var(--kb-text)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {goals.length >= 2 && (
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div className="sm:col-span-7 relative">
+                <Search className="w-3.5 h-3.5 text-[var(--kb-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={goalSearch}
+                  onChange={(e) => setGoalSearch(e.target.value)}
+                  placeholder="Cari nama atau deskripsi goal..."
+                  aria-label="Cari target tabungan"
+                  className="w-full min-h-[40px] sm:min-h-[36px] pl-8 pr-3 rounded-xl bg-[var(--kb-bg)] border border-[var(--kb-border)] text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-muted)] focus:outline-none focus:ring-2 focus:ring-[#01365D]/30"
+                />
+              </div>
+              <div className="sm:col-span-5 relative flex items-center">
+                <ArrowUpDown className="w-3.5 h-3.5 text-[var(--kb-muted)] absolute left-3 pointer-events-none" />
+                <select
+                  value={goalSort}
+                  onChange={(e) => setGoalSort(e.target.value as GoalSortMode)}
+                  aria-label="Urutkan target tabungan"
+                  className="w-full min-h-[40px] sm:min-h-[36px] pl-8 pr-3 rounded-xl bg-[var(--kb-bg)] border border-[var(--kb-border)] text-xs font-semibold text-[var(--kb-text)] focus:outline-none focus:ring-2 focus:ring-[#01365D]/30 cursor-pointer"
+                >
+                  <option value="default">Urutan Default</option>
+                  <option value="progress_desc">Progress Tertinggi</option>
+                  <option value="target_nearest">Jatuh Tempo Terdekat</option>
+                  <option value="amount_desc">Alokasi Terbesar</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Goals Grid */}
       {goals.length === 0 ? (
-        <div className="bg-white dark:bg-[#1B1D1A] border border-[#EAE6DC] dark:border-[#2E312C] rounded-3xl p-8 text-center space-y-3">
-          <div className="w-14 h-14 rounded-2xl bg-[#FAF3DF] dark:bg-[#292316] text-[#C8AD7F] flex items-center justify-center mx-auto">
+        <div className="bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-3xl p-8 text-center space-y-3">
+          <div className="w-14 h-14 rounded-2xl bg-[#FAF3DF] dark:bg-[#292316] text-[#DCAD6C] flex items-center justify-center mx-auto">
             <PiggyBank className="w-7 h-7" />
           </div>
           <div className="space-y-1">
-            <h2 className="text-base font-extrabold text-[#1F1D18] dark:text-[#F3F1EB]">
+            <h2 className="text-base font-extrabold text-[var(--kb-text)]">
               Mulai Target Tabungan Pertamamu
             </h2>
-            <p className="text-xs text-[#7A7468] dark:text-[#9A9589] max-w-sm mx-auto leading-relaxed">
+            <p className="text-xs text-[var(--kb-muted)] max-w-sm mx-auto leading-relaxed">
               Buat goal untuk menabung apa saja — dana darurat, liburan, gadget, atau impian lainnya.
               Setiap goal otomatis tersedia sebagai kategori saat mencatat transaksi baru.
             </p>
@@ -509,15 +693,31 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
           <button
             type="button"
             onClick={openCreateModal}
-            className="px-5 py-2.5 rounded-xl bg-[#102A43] dark:bg-[#C8AD7F] text-white text-xs font-bold cursor-pointer"
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--kb-forest)] text-white text-xs font-bold cursor-pointer"
           >
             + Rancang Goal Pertama
           </button>
         </div>
+      ) : displayedGoals.length === 0 ? (
+        <div className="bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-3xl p-6 text-center space-y-2.5">
+          <p className="text-sm font-bold text-[var(--kb-text)]">
+            Tidak ada target tabungan yang cocok dengan filter ini
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setGoalFilter('all');
+              setGoalSearch('');
+              setGoalSort('default');
+            }}
+            className="min-h-[40px] px-4 rounded-xl bg-[var(--kb-forest)] text-white text-xs font-bold cursor-pointer"
+          >
+            Tampilkan Semua Goal
+          </button>
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {goals.map((goal) => {
-            const prog = computeSavingsGoalProgress(goal, todayIso);
+          {displayedGoals.map(({ goal, prog }) => {
             const style = THEME_STYLES[goal.colorTheme] ?? THEME_STYLES.forest;
             const isDeleting = confirmDeleteId === goal.id;
 
@@ -541,10 +741,34 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                         )}
                       </div>
                       <div className="min-w-0">
-                        <h3 className="text-base font-extrabold text-[#1F1D18] dark:text-[#F3F1EB] leading-snug break-words">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold">
+                          <span
+                            className={
+                              prog.isCompleted
+                                ? 'text-[#2E6A40] dark:text-[#7BC48B]'
+                                : prog.isOverdue
+                                  ? 'text-[#C94A38] dark:text-[#F09A90]'
+                                  : 'text-[#8C6D1F] dark:text-[#DCAD6C]'
+                            }
+                          >
+                            {prog.isCompleted
+                              ? 'Tercapai'
+                              : prog.isOverdue
+                                ? `Terlewat ${Math.abs(prog.daysRemaining ?? 0)} hr`
+                                : prog.daysRemaining !== null && prog.daysRemaining <= 30
+                                  ? `H-${prog.daysRemaining} · Mendekati Target`
+                                  : 'Aktif'}
+                          </span>
+                          {(linkedTxCountByGoal.get(goal.id) ?? 0) > 0 && (
+                            <span className="text-[var(--kb-muted)] font-medium font-num">
+                              · {linkedTxCountByGoal.get(goal.id)} riwayat
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-extrabold text-[var(--kb-text)] leading-snug break-words mt-0.5">
                           {goal.title}
                         </h3>
-                        <p className="text-xs text-[#7A7468] dark:text-[#9A9589] mt-0.5 leading-relaxed break-words">
+                        <p className="text-xs text-[var(--kb-muted)] mt-0.5 leading-relaxed break-words">
                           {goal.description || 'Belum ada deskripsi — ketuk Edit untuk menambahkan rencana tabungan.'}
                         </p>
                       </div>
@@ -555,7 +779,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                         type="button"
                         onClick={() => openEditModal(goal)}
                         aria-label={`Edit goal ${goal.title}`}
-                        className="w-9 h-9 rounded-xl bg-[#F4F1EA] dark:bg-[#242722] hover:bg-[#EAE5D9] dark:hover:bg-[#30342E] text-[#5E594F] dark:text-[#C8C3B8] flex items-center justify-center cursor-pointer"
+                        className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-[#F4F1EA] dark:bg-[#242722] hover:bg-[#EAE5D9] dark:hover:bg-[#30342E] text-[#5E594F] dark:text-[#C8C3B8] flex items-center justify-center cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -566,7 +790,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                           setConfirmDeleteId(isDeleting ? null : goal.id);
                         }}
                         aria-label={`Hapus goal ${goal.title}`}
-                        className="w-9 h-9 rounded-xl bg-[#FAF2F1] dark:bg-[#2E1E1D] hover:bg-[#F2DFDC] dark:hover:bg-[#3D2725] text-[#8B4F47] dark:text-[#F09A90] flex items-center justify-center cursor-pointer"
+                        className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-[#FAF2F1] dark:bg-[#2E1E1D] hover:bg-[#F2DFDC] dark:hover:bg-[#3D2725] text-[#8B4F47] dark:text-[#F09A90] flex items-center justify-center cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -742,45 +966,89 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
       <section aria-label="Riwayat Tabungan Bulan Ini" className="space-y-3 pt-1">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[#102A43]/12 dark:bg-[#C8AD7F]/20 text-[#102A43] dark:text-[#E2BC59] flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-[#01365D]/12 dark:bg-[#DCAD6C]/20 text-[#01365D] dark:text-[#DCAD6C] flex items-center justify-center shrink-0">
               <ClipboardList className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold text-[#1F1D18] dark:text-[#F3F1EB] leading-tight">
+              <h2 className="text-sm sm:text-base font-extrabold text-[var(--kb-text)] leading-tight">
                 Riwayat Tabungan Bulan Ini
               </h2>
-              <p className="text-[11px] text-[#7A7468] dark:text-[#9A9589] font-num">
-                {monthlySavingsHistory.length > 0
-                  ? `${monthlySavingsHistory.length} aktivitas · Net ${monthlySavingsTotal >= 0 ? '+' : ''}${formatRupiah(monthlySavingsTotal, masked)}`
+              <p className="text-[11px] text-[var(--kb-muted)] font-num tabular-nums">
+                {filteredSavingsHistory.length > 0
+                  ? `${filteredSavingsHistory.length} aktivitas · Net ${monthlySavingsTotal >= 0 ? '+' : ''}${formatRupiah(monthlySavingsTotal, masked)}`
                   : `Belum ada aktivitas di ${formatMonthYearID(activeYear, activeMonth)}`}
               </p>
             </div>
           </div>
 
           {onChangeMonth && (
-            <div className="inline-flex items-center gap-1 bg-white dark:bg-[#1B1D1A] border border-[#EAE6DC] dark:border-[#2E312C] rounded-xl p-1 shrink-0">
+            <div className="inline-flex items-center gap-1 bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-xl p-1 shrink-0">
               <button
                 type="button"
                 onClick={() => onChangeMonth(-1)}
                 aria-label="Bulan sebelumnya"
-                className="w-7 h-7 rounded-lg hover:bg-[#F4F1EA] dark:hover:bg-[#262A25] text-[#5E594F] dark:text-[#C8C3B8] flex items-center justify-center cursor-pointer transition-colors"
+                className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[#F4F1EA] dark:hover:bg-[#262A25] text-[var(--kb-muted)] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="px-2 text-xs font-bold text-[#1F1D18] dark:text-[#F3F1EB] whitespace-nowrap">
+              <span className="px-2 text-xs font-bold text-[var(--kb-text)] whitespace-nowrap">
                 {formatMonthYearID(activeYear, activeMonth)}
               </span>
               <button
                 type="button"
                 onClick={() => onChangeMonth(1)}
                 aria-label="Bulan berikutnya"
-                className="w-7 h-7 rounded-lg hover:bg-[#F4F1EA] dark:hover:bg-[#262A25] text-[#5E594F] dark:text-[#C8C3B8] flex items-center justify-center cursor-pointer transition-colors"
+                className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[#F4F1EA] dark:hover:bg-[#262A25] text-[var(--kb-muted)] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           )}
         </div>
+
+        {(monthlySavingsHistory.length > 0 || goals.length > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--kb-surface)] border border-[var(--kb-border)] rounded-2xl p-2">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar touch-scroll-x">
+              {(
+                [
+                  { id: 'all' as const, label: 'Semua Jenis' },
+                  { id: 'deposit' as const, label: 'Alokasi' },
+                  { id: 'release' as const, label: 'Pelepasan' },
+                  { id: 'adjust' as const, label: 'Penyesuaian' },
+                ] as Array<{ id: JournalKindFilter; label: string }>
+              ).map((kind) => (
+                <button
+                  key={kind.id}
+                  type="button"
+                  onClick={() => setJournalKindFilter(kind.id)}
+                  className={`min-h-[36px] sm:min-h-[30px] px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    journalKindFilter === kind.id
+                      ? 'bg-[var(--kb-forest)] text-white'
+                      : 'text-[var(--kb-muted)] hover:text-[var(--kb-text)]'
+                  }`}
+                >
+                  {kind.label}
+                </button>
+              ))}
+            </div>
+
+            {goals.length > 0 && (
+              <select
+                value={journalGoalFilter}
+                onChange={(e) => setJournalGoalFilter(e.target.value)}
+                aria-label="Filter riwayat berdasarkan goal"
+                className="min-h-[36px] sm:min-h-[30px] px-2.5 rounded-xl bg-[var(--kb-bg)] border border-[var(--kb-border)] text-[11px] font-semibold text-[var(--kb-text)] cursor-pointer max-w-full sm:max-w-[200px]"
+              >
+                <option value="all">Semua Goal</option>
+                {goals.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
 
         {txDeleteError && (
           <div
@@ -870,14 +1138,13 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                                 <Target className="w-5 h-5" />
                               )}
                             </div>
-                            <div className="min-w-0 space-y-1">
-                              <h3 className="text-sm font-extrabold text-[#1F1D18] dark:text-[#F3F1EB] leading-snug truncate">
+                            <div className="min-w-0 space-y-0.5">
+                              <h3 className="text-sm font-extrabold text-[var(--kb-text)] leading-snug truncate">
                                 {headline}
                               </h3>
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F4F1EA] dark:bg-[#252823] border border-[#E8E4DA] dark:border-[#32362F] text-[11px] font-semibold text-[#5E594F] dark:text-[#C8C3B8] max-w-full">
-                                <Target className="w-3 h-3 text-[#C8AD7F] shrink-0" />
-                                <span className="truncate">{goalTitle}</span>
-                              </span>
+                              <p className="text-[11px] font-semibold text-[var(--kb-muted)] truncate">
+                                {goalTitle} · {formatShortDateID(tx.date)}
+                              </p>
                             </div>
                           </div>
 
@@ -1130,7 +1397,7 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                 <div className="space-y-1.5">
                   <label
                     htmlFor="goal-target"
-                    className="block text-xs font-semibold text-[#5E594F] dark:text-[#C8C3B8]"
+                    className="block text-xs font-semibold text-[var(--kb-muted)]"
                   >
                     Target Nominal (Rp)
                   </label>
@@ -1138,22 +1405,35 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                     id="goal-target"
                     type="text"
                     inputMode="numeric"
-                    value={targetInput}
+                    value={targetInput ? formatDotsNumeric(Number(targetInput)) : ''}
                     onChange={(e) => setTargetInput(e.target.value.replace(/[^\d]/g, ''))}
-                    placeholder="Contoh: 10000000"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-sm font-bold font-num text-[#1F1D18] dark:text-[#F3F1EB] focus:outline-none focus:ring-2 focus:ring-[#C8AD7F]/50"
+                    placeholder="Contoh: 10.000.000"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--kb-bg)] border border-[var(--kb-border)] text-sm font-bold font-num tabular-nums text-[var(--kb-text)] focus:outline-none focus:ring-2 focus:ring-[#DCAD6C]/50"
                   />
-                  {Number(targetInput) > 0 && (
-                    <p className="text-[11px] font-semibold font-num text-[#8C6D1F] dark:text-[#D4A938]">
-                      {formatRupiah(Number(targetInput))}
-                    </p>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: '+1jt', amount: 1_000_000 },
+                      { label: '+5jt', amount: 5_000_000 },
+                      { label: '+10jt', amount: 10_000_000 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          setTargetInput(String((Number(targetInput) || 0) + preset.amount))
+                        }
+                        className="min-h-[30px] px-2 rounded-lg bg-[#F4F1EA] dark:bg-[#242722] hover:bg-[#EAE5D9] dark:hover:bg-[#30342E] text-[11px] font-bold font-num text-[var(--kb-text)] cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
                   <label
                     htmlFor="goal-current"
-                    className="block text-xs font-semibold text-[#5E594F] dark:text-[#C8C3B8]"
+                    className="block text-xs font-semibold text-[var(--kb-muted)]"
                   >
                     {editingGoal ? 'Saldo Terkumpul Saat Ini (Rp)' : 'Saldo Terkumpul Awal (Rp)'}
                   </label>
@@ -1161,16 +1441,29 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                     id="goal-current"
                     type="text"
                     inputMode="numeric"
-                    value={currentInput}
+                    value={currentInput ? formatDotsNumeric(Number(currentInput)) : ''}
                     onChange={(e) => setCurrentInput(e.target.value.replace(/[^\d]/g, ''))}
                     placeholder="0"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-sm font-bold font-num text-[#1F1D18] dark:text-[#F3F1EB] focus:outline-none focus:ring-2 focus:ring-[#C8AD7F]/50"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--kb-bg)] border border-[var(--kb-border)] text-sm font-bold font-num tabular-nums text-[var(--kb-text)] focus:outline-none focus:ring-2 focus:ring-[#DCAD6C]/50"
                   />
-                  {Number(currentInput) > 0 && (
-                    <p className="text-[11px] font-semibold font-num text-[#2E6A40] dark:text-[#7BC48B]">
-                      {formatRupiah(Number(currentInput))}
-                    </p>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: '+100rb', amount: 100_000 },
+                      { label: '+500rb', amount: 500_000 },
+                      { label: '+1jt', amount: 1_000_000 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          setCurrentInput(String((Number(currentInput) || 0) + preset.amount))
+                        }
+                        className="min-h-[30px] px-2 rounded-lg bg-[#F4F1EA] dark:bg-[#242722] hover:bg-[#EAE5D9] dark:hover:bg-[#30342E] text-[11px] font-bold font-num text-[var(--kb-text)] cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
                   {editingGoal &&
                     Math.round(Number(currentInput) || 0) !==
                       Math.round(editingGoal.currentAmount || 0) && (
@@ -1181,11 +1474,38 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                 </div>
               </div>
 
+              {(Number(targetInput) || 0) > 0 && (
+                <div className="rounded-2xl bg-[var(--kb-bg)] border border-[var(--kb-border)] px-3.5 py-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="text-[var(--kb-muted)]">Estimasi Progres Awal</span>
+                    <span className="font-extrabold font-num tabular-nums text-[var(--kb-text)]">
+                      {Math.min(
+                        100,
+                        Math.round(((Number(currentInput) || 0) / Number(targetInput)) * 100)
+                      )}
+                      % ({formatRupiah(Number(currentInput) || 0)} /{' '}
+                      {formatRupiah(Number(targetInput))})
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#E6E0D4] dark:bg-[#30342E] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[var(--kb-forest)] dark:bg-[#DCAD6C] transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(((Number(currentInput) || 0) / Number(targetInput)) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div className="space-y-1.5">
                   <label
                     htmlFor="goal-date"
-                    className="block text-xs font-semibold text-[#5E594F] dark:text-[#C8C3B8]"
+                    className="block text-xs font-semibold text-[var(--kb-muted)]"
                   >
                     Target Tercapai (Opsional)
                   </label>
@@ -1194,8 +1514,33 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                     type="date"
                     value={targetDate}
                     onChange={(e) => setTargetDate(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-sm font-num text-[#1F1D18] dark:text-[#F3F1EB]"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--kb-bg)] border border-[var(--kb-border)] text-sm font-num text-[var(--kb-text)]"
                   />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: '+3 Bln', months: 3 },
+                      { label: '+6 Bln', months: 6 },
+                      { label: '+1 Thn', months: 12 },
+                    ].map((d) => (
+                      <button
+                        key={d.label}
+                        type="button"
+                        onClick={() => setTargetDate(addMonthsToIso(todayIso, d.months))}
+                        className="min-h-[28px] px-2 rounded-lg bg-[#F4F1EA] dark:bg-[#242722] text-[10px] font-bold text-[var(--kb-text)] cursor-pointer"
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                    {targetDate && (
+                      <button
+                        type="button"
+                        onClick={() => setTargetDate('')}
+                        className="min-h-[28px] px-2 rounded-lg text-[10px] font-bold text-[#9A3A31] dark:text-[#F5B0A8] cursor-pointer"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
@@ -1317,16 +1662,37 @@ export const SavingsGoalsTab: React.FC<SavingsGoalsTabProps> = ({
                   id="release-amount"
                   type="text"
                   inputMode="numeric"
-                  value={releaseAmountInput}
+                  value={releaseAmountInput ? formatDotsNumeric(Number(releaseAmountInput)) : ''}
                   onChange={(e) => setReleaseAmountInput(e.target.value.replace(/[^\d]/g, ''))}
-                  placeholder="Contoh: 500000"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F4] dark:bg-[#222521] border border-[#E4DFD3] dark:border-[#343832] text-sm font-bold font-num text-[#1F1D18] dark:text-[#F3F1EB] focus:outline-none focus:ring-2 focus:ring-[#2E6A40]/40"
+                  placeholder="Contoh: 500.000"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[var(--kb-bg)] border border-[var(--kb-border)] text-sm font-bold font-num tabular-nums text-[var(--kb-text)] focus:outline-none focus:ring-2 focus:ring-[#2E6A40]/40"
                 />
-                {Number(releaseAmountInput) > 0 && (
-                  <p className="text-[11px] font-semibold font-num text-[#2E6A40] dark:text-[#7BC48B]">
-                    {formatRupiah(Number(releaseAmountInput))}
-                  </p>
-                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {[0.25, 0.5, 1].map((ratio) => {
+                      const val = Math.round((releaseGoal.currentAmount || 0) * ratio);
+                      if (val <= 0) return null;
+                      return (
+                        <button
+                          key={ratio}
+                          type="button"
+                          onClick={() => setReleaseAmountInput(String(val))}
+                          className="min-h-[28px] px-2 rounded-lg bg-[#F4F1EA] dark:bg-[#242722] text-[10px] font-bold font-num text-[var(--kb-text)] cursor-pointer"
+                        >
+                          {ratio === 1 ? '100%' : `${ratio * 100}%`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {Number(releaseAmountInput) > 0 && (
+                    <p className="text-[11px] font-semibold font-num text-[#2E6A40] dark:text-[#7BC48B]">
+                      Sisa goal:{' '}
+                      {formatRupiah(
+                        Math.max(0, (releaseGoal.currentAmount || 0) - Number(releaseAmountInput))
+                      )}
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
